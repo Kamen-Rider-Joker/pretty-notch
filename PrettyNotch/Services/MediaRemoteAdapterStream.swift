@@ -22,6 +22,7 @@ final class MediaRemoteStream: @unchecked Sendable {
     private var generation = 0
     private var isStopped = true
     private var restartScheduled = false
+    private var restartDelay: TimeInterval = 1.5
 
     init(
         onSnapshot: @escaping @Sendable (MediaRemoteAdapter.Snapshot?) -> Void,
@@ -36,6 +37,7 @@ final class MediaRemoteStream: @unchecked Sendable {
             guard let self, self.isStopped else { return }
             self.isStopped = false
             self.generation += 1
+            self.restartDelay = 1.5
             self.startLocked()
         }
     }
@@ -142,7 +144,9 @@ final class MediaRemoteStream: @unchecked Sendable {
         guard !isStopped, !restartScheduled else { return }
         restartScheduled = true
 
-        queue.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+        let delay = restartDelay
+        restartDelay = min(30, restartDelay * 2)
+        queue.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self else { return }
             self.restartScheduled = false
             guard !self.isStopped, self.process == nil else { return }
@@ -176,6 +180,10 @@ final class MediaRemoteStream: @unchecked Sendable {
             type == "data",
             let payload = object["payload"] as? [String: Any]
         else { return }
+
+        // A delivered frame proves the helper is healthy; reset the backoff
+        // so a later crash restarts promptly again.
+        restartDelay = 1.5
 
         if object["diff"] as? Bool == true {
             for (key, value) in payload {
