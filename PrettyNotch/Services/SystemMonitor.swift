@@ -104,9 +104,12 @@ private struct CPUUsageSampler {
             MemoryLayout<host_cpu_load_info_data_t>.stride / MemoryLayout<integer_t>.stride
         )
 
+        let host = mach_host_self()
+        defer { mach_port_deallocate(mach_task_self_, host) }
+
         let result = withUnsafeMutablePointer(to: &load) { pointer in
             pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { rebound in
-                host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, rebound, &count)
+                host_statistics(host, HOST_CPU_LOAD_INFO, rebound, &count)
             }
         }
         guard result == KERN_SUCCESS else { return nil }
@@ -153,8 +156,9 @@ private struct GPUUsageSampler {
                 0
             )
             if result == KERN_SUCCESS,
-               let properties = propertiesRef?.takeRetainedValue() as? [String: Any],
-               let statistics = properties["PerformanceStatistics"] as? [String: Any] {
+                let properties = propertiesRef?.takeRetainedValue() as? [String: Any],
+                let statistics = properties["PerformanceStatistics"] as? [String: Any]
+            {
                 let keys = ["Device Utilization %", "GPU Utilization %", "Renderer Utilization %"]
                 for key in keys {
                     if let number = statistics[key] as? NSNumber {
@@ -186,16 +190,20 @@ private enum MemorySampler {
             MemoryLayout<vm_statistics64_data_t>.stride / MemoryLayout<integer_t>.stride
         )
 
+        let host = mach_host_self()
+        defer { mach_port_deallocate(mach_task_self_, host) }
+
         let result = withUnsafeMutablePointer(to: &statistics) { pointer in
             pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { rebound in
-                host_statistics64(mach_host_self(), HOST_VM_INFO64, rebound, &count)
+                host_statistics64(host, HOST_VM_INFO64, rebound, &count)
             }
         }
         guard result == KERN_SUCCESS else { return nil }
 
         // Approximates Activity Monitor's "Memory Used": active + wired + compressed.
         // Inactive and file-backed pages are reclaimable and intentionally excluded.
-        let usedPages = UInt64(statistics.active_count)
+        let usedPages =
+            UInt64(statistics.active_count)
             + UInt64(statistics.wire_count)
             + UInt64(statistics.compressor_page_count)
         let used = min(totalBytes, usedPages * UInt64(vm_kernel_page_size))

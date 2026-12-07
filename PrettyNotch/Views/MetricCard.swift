@@ -41,8 +41,6 @@ struct MetricCard: View {
                     .font(.system(size: 26, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(Theme.primaryText)
-                    .contentTransition(.numericText())
-                    .animation(.snappy(duration: 0.35), value: value)
                 if value != nil {
                     Text("%")
                         .font(.system(size: 11, weight: .medium, design: .rounded))

@@ -9,14 +9,16 @@ enum DebugSupport {
     static var snapshotPath: String? {
         let arguments = CommandLine.arguments
         guard let index = arguments.firstIndex(of: "--snapshot"),
-              arguments.indices.contains(index + 1) else { return nil }
+            arguments.indices.contains(index + 1)
+        else { return nil }
         return arguments[index + 1]
     }
 
     static var settingsSnapshotPath: String? {
         let arguments = CommandLine.arguments
         guard let index = arguments.firstIndex(of: "--snapshot-settings"),
-              arguments.indices.contains(index + 1) else { return nil }
+            arguments.indices.contains(index + 1)
+        else { return nil }
         return arguments[index + 1]
     }
 
@@ -59,7 +61,7 @@ enum DebugSupport {
         let background = NSGradient(colors: [
             NSColor(srgbRed: 0.10, green: 0.09, blue: 0.24, alpha: 1),
             NSColor(srgbRed: 0.55, green: 0.18, blue: 0.46, alpha: 1),
-            NSColor(srgbRed: 0.98, green: 0.50, blue: 0.34, alpha: 1)
+            NSColor(srgbRed: 0.98, green: 0.50, blue: 0.34, alpha: 1),
         ])
         background?.draw(in: NSRect(origin: .zero, size: size), angle: -52)
 
@@ -78,7 +80,7 @@ enum DebugSupport {
             withAttributes: [
                 .font: NSFont.systemFont(ofSize: 30, weight: .semibold),
                 .foregroundColor: NSColor.white.withAlphaComponent(0.86),
-                .kern: 4
+                .kern: 4,
             ]
         )
 

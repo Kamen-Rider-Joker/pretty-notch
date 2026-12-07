@@ -10,7 +10,10 @@ struct HardwareInfo {
 
     static func current() -> HardwareInfo {
         let chip = sysctlString("machdep.cpu.brand_string") ?? "Mac"
-        let cores = sysctlInt("hw.logicalcpu") ?? ProcessInfo.processInfo.processorCount
+        let cores =
+            sysctlInt("hw.physicalcpu")
+            ?? sysctlInt("hw.logicalcpu")
+            ?? ProcessInfo.processInfo.processorCount
         return HardwareInfo(
             chipName: chip,
             cpuCoreCount: cores,
@@ -22,11 +25,13 @@ struct HardwareInfo {
     /// Apple Silicon exposes the GPU core count on the accelerator node.
     private static func readGPUCoreCount() -> Int? {
         var iterator: io_iterator_t = 0
-        guard IOServiceGetMatchingServices(
-            kIOMainPortDefault,
-            IOServiceMatching("IOAccelerator"),
-            &iterator
-        ) == KERN_SUCCESS else { return nil }
+        guard
+            IOServiceGetMatchingServices(
+                kIOMainPortDefault,
+                IOServiceMatching("IOAccelerator"),
+                &iterator
+            ) == KERN_SUCCESS
+        else { return nil }
         defer { IOObjectRelease(iterator) }
 
         while true {
@@ -35,13 +40,15 @@ struct HardwareInfo {
             defer { IOObjectRelease(service) }
 
             var propertiesRef: Unmanaged<CFMutableDictionary>?
-            guard IORegistryEntryCreateCFProperties(
-                service,
-                &propertiesRef,
-                kCFAllocatorDefault,
-                0
-            ) == KERN_SUCCESS,
-            let properties = propertiesRef?.takeRetainedValue() as? [String: Any] else {
+            guard
+                IORegistryEntryCreateCFProperties(
+                    service,
+                    &propertiesRef,
+                    kCFAllocatorDefault,
+                    0
+                ) == KERN_SUCCESS,
+                let properties = propertiesRef?.takeRetainedValue() as? [String: Any]
+            else {
                 continue
             }
 

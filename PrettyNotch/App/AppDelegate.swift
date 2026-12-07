@@ -186,9 +186,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Windows
 
     private func openSettings() {
-        #if DEBUG
-        print("Settings open: hover=\(model.hoverToExpand) pinned=\(model.isPinned)")
-        #endif
         if settingsWindowController == nil {
             settingsWindowController = SettingsWindowController(model: model)
         }
@@ -202,13 +199,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             string: "为刘海屏打造的实时系统与音乐伴侣\n原生 SwiftUI · 低功耗采样",
             attributes: [
                 .font: NSFont.systemFont(ofSize: 11),
-                .foregroundColor: NSColor.secondaryLabelColor
+                .foregroundColor: NSColor.secondaryLabelColor,
             ]
         )
         NSApp.orderFrontStandardAboutPanel(options: [
             .applicationName: "Pretty Notch",
             .applicationVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0",
-            .credits: credits
+            .credits: credits,
         ])
         NSApp.activate(ignoringOtherApps: true)
     }

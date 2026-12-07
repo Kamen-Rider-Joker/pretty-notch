@@ -55,9 +55,10 @@ struct NowPlayingView: View {
                     Spacer(minLength: 4)
 
                     WaveformView(
-                        isPlaying: track.isPlaying && !model.reduceMotion,
+                        isPlaying: track.isPlaying,
                         color: accent,
-                        barCount: 5
+                        barCount: 5,
+                        animated: !model.reduceMotion
                     )
                     .frame(width: 42, height: 30)
                     .padding(.top, 1)

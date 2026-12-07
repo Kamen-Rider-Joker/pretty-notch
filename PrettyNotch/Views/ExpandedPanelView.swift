@@ -7,7 +7,7 @@ struct ExpandedPanelView: View {
     private var layout: NotchLayout { model.layout }
 
     private var cpuDetail: String {
-        "\(model.hardware.cpuCoreCount) 线程"
+        "\(model.hardware.cpuCoreCount) 核"
     }
 
     private var gpuDetail: String {
@@ -18,7 +18,7 @@ struct ExpandedPanelView: View {
     }
 
     private var memoryDetail: String {
-        "\(model.metrics.memoryUsedText) / \(model.metrics.memoryTotalText)"
+        "\(model.metrics.memoryUsedShortText) / \(model.metrics.memoryTotalShortText)"
     }
 
     var body: some View {

@@ -10,14 +10,14 @@ final class SettingsWindowController: NSWindowController {
     init(model: AppModel) {
         let hosting = NSHostingController(rootView: SettingsView(model: model))
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 840, height: 680),
+            contentRect: NSRect(x: 0, y: 0, width: 840, height: 620),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
         )
         window.title = "Pretty Notch 设置"
         window.contentViewController = hosting
-        window.setContentSize(NSSize(width: 840, height: 680))
+        window.setContentSize(NSSize(width: 840, height: 620))
         window.center()
         window.isReleasedWhenClosed = false
         window.isRestorable = false
@@ -42,18 +42,20 @@ final class SettingsWindowController: NSWindowController {
         let scale = window?.backingScaleFactor ?? 2
         let width = max(1, Int(view.bounds.width * scale))
         let height = max(1, Int(view.bounds.height * scale))
-        guard let representation = NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: width,
-            pixelsHigh: height,
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
-            bytesPerRow: 0,
-            bitsPerPixel: 0
-        ) else { return }
+        guard
+            let representation = NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: width,
+                pixelsHigh: height,
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            )
+        else { return }
 
         representation.size = view.bounds.size
         view.cacheDisplay(in: view.bounds, to: representation)

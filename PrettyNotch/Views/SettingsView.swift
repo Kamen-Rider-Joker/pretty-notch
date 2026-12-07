@@ -19,16 +19,18 @@ struct SettingsView: View {
                         behaviorSection
                         musicSection
                         performanceSection
-                        aboutSection
                     }
                     .frame(maxWidth: .infinity, alignment: .top)
 
-                    iconSection
-                        .frame(width: 360, alignment: .top)
+                    VStack(spacing: 16) {
+                        iconSection
+                        aboutSection
+                    }
+                    .frame(width: 360, alignment: .top)
                 }
             }
             .padding(22)
-            .frame(width: 840, height: 680, alignment: .top)
+            .frame(width: 840, height: 620, alignment: .top)
         }
         .scrollIndicators(.hidden)
         .background(Color(nsColor: .windowBackgroundColor))
@@ -158,7 +160,7 @@ struct SettingsView: View {
     private var performanceSection: some View {
         settingsSection(
             title: "性能",
-            subtitle: "采样在后台队列完成，收起时停止波形刷新。"
+            subtitle: "采样在后台队列完成，收起时仅保留刘海迷你波形。"
         ) {
             VStack(alignment: .leading, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -191,7 +193,7 @@ struct SettingsView: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Theme.mint)
 
-                    Text("原生 SwiftUI · 无数据上报 · 音乐信息来自系统 Now Playing")
+                    Text("原生 SwiftUI · 无数据上报 · 音乐来自系统 Now Playing 或播放器自动化")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

@@ -26,6 +26,17 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         self.model = model
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         super.init()
+
+        #if DEBUG
+        precondition(MenuBarIcon.allCases.count == 20, "The icon picker must expose exactly 20 choices")
+        for icon in MenuBarIcon.allCases {
+            precondition(
+                NSImage(systemSymbolName: icon.symbolName, accessibilityDescription: nil) != nil,
+                "Missing SF Symbol: \(icon.symbolName)"
+            )
+        }
+        #endif
+
         configureButton()
         buildMenu()
         observeIcon()
@@ -137,7 +148,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         if let iconMenu = menu.item(withTitle: "菜单栏图标")?.submenu {
             for item in iconMenu.items {
                 guard let raw = item.representedObject as? String,
-                      let icon = MenuBarIcon(rawValue: raw) else { continue }
+                    let icon = MenuBarIcon(rawValue: raw)
+                else { continue }
                 item.state = icon == model.menuBarIcon ? .on : .off
             }
         }
@@ -171,7 +183,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func selectIcon(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String,
-              let icon = MenuBarIcon(rawValue: raw) else { return }
+            let icon = MenuBarIcon(rawValue: raw)
+        else { return }
         model.menuBarIcon = icon
         updateStatusIcon()
     }

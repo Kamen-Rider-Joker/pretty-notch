@@ -49,8 +49,10 @@ final class NowPlayingService: NSObject {
 
     private enum NotificationName {
         static let info = Foundation.Notification.Name("kMRMediaRemoteNowPlayingInfoDidChangeNotification")
-        static let application = Foundation.Notification.Name("kMRMediaRemoteNowPlayingApplicationDidChangeNotification")
-        static let playing = Foundation.Notification.Name("kMRMediaRemoteNowPlayingApplicationIsPlayingDidChangeNotification")
+        static let application = Foundation.Notification.Name(
+            "kMRMediaRemoteNowPlayingApplicationDidChangeNotification")
+        static let playing = Foundation.Notification.Name(
+            "kMRMediaRemoteNowPlayingApplicationIsPlayingDidChangeNotification")
     }
 
     // MARK: - State
@@ -65,8 +67,8 @@ final class NowPlayingService: NSObject {
     private var pendingRefresh: DispatchWorkItem?
     private var isRunning = false
     private var currentTrack: NowPlayingTrack?
-    private var artworkCache: [String: NSImage] = [:]
-    private var tintCache: [String: NSColor] = [:]
+    private let artworkCache = NSCache<NSString, NSImage>()
+    private let tintCache = NSCache<NSString, NSColor>()
     private var artworkInFlight: Set<String> = []
     private var artworkFailures: Set<String> = []
 
@@ -90,6 +92,8 @@ final class NowPlayingService: NSObject {
         // seconds, so prefer the public automation path on those systems.
         let mediaRemoteAvailable = Self.isMediaRemoteAllowedByOS && loadFramework()
         onAvailabilityChanged?(true)
+        artworkCache.countLimit = 24
+        tintCache.countLimit = 40
 
         if mediaRemoteAvailable {
             registerForNotifications?(DispatchQueue.main)
@@ -138,8 +142,8 @@ final class NowPlayingService: NSObject {
         pendingRefresh = nil
         NotificationCenter.default.removeObserver(self)
         unregisterForNotifications?()
-        artworkCache.removeAll()
-        tintCache.removeAll()
+        artworkCache.removeAllObjects()
+        tintCache.removeAllObjects()
         artworkInFlight.removeAll()
         artworkFailures.removeAll()
         fallbackInFlight = false
@@ -176,7 +180,8 @@ final class NowPlayingService: NSObject {
 
     private func send(_ command: MediaCommand) {
         if let bundleID = currentTrack?.sourceBundleID,
-           let player = ScriptedPlayer.player(for: bundleID) {
+            let player = ScriptedPlayer.player(for: bundleID)
+        {
             let scriptedCommand: ScriptedPlaybackCommand
             switch command {
             case .play: scriptedCommand = .play
@@ -215,7 +220,7 @@ final class NowPlayingService: NSObject {
     private func loadFramework() -> Bool {
         let paths = [
             "/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote",
-            "/System/Library/PrivateFrameworks/MediaRemote.framework/Versions/A/MediaRemote"
+            "/System/Library/PrivateFrameworks/MediaRemote.framework/Versions/A/MediaRemote",
         ]
 
         for path in paths {
@@ -226,8 +231,9 @@ final class NowPlayingService: NSObject {
         }
 
         guard let handle = frameworkHandle,
-              let infoSymbol = dlsym(handle, "MRMediaRemoteGetNowPlayingInfo"),
-              let commandSymbol = dlsym(handle, "MRMediaRemoteSendCommand") else {
+            let infoSymbol = dlsym(handle, "MRMediaRemoteGetNowPlayingInfo"),
+            let commandSymbol = dlsym(handle, "MRMediaRemoteSendCommand")
+        else {
             return false
         }
 
@@ -334,7 +340,7 @@ final class NowPlayingService: NSObject {
             scripted.player.bundleID,
             scripted.title,
             scripted.artist,
-            scripted.album
+            scripted.album,
         ].joined(separator: "|")
 
         let track = NowPlayingTrack(
@@ -391,8 +397,8 @@ final class NowPlayingService: NSObject {
         let sourceBundleID = stringValue(info[Key.clientBundleIdentifier])
         let artworkData = dataValue(info[Key.artwork])
 
-        let cachedArtwork = artworkCache[trackID]
-        let cachedTint = tintCache[trackID]
+        let cachedArtwork = artworkCache.object(forKey: trackID as NSString)
+        let cachedTint = tintCache.object(forKey: trackID as NSString)
 
         let track = NowPlayingTrack(
             id: trackID,
@@ -413,9 +419,10 @@ final class NowPlayingService: NSObject {
         publish(track)
 
         if cachedArtwork == nil,
-           let artworkData,
-           !artworkInFlight.contains(trackID),
-           !artworkFailures.contains(trackID) {
+            let artworkData,
+            !artworkInFlight.contains(trackID),
+            !artworkFailures.contains(trackID)
+        {
             decodeArtwork(artworkData, trackID: trackID)
         }
     }
@@ -469,13 +476,18 @@ final class NowPlayingService: NSObject {
         let expectedID = trackID
 
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            guard let source = CGImageSourceCreateWithData(
-                data as CFData,
-                [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
-            ),
-            let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            guard
+                let source = CGImageSourceCreateWithData(
+                    data as CFData,
+                    [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+                ),
+                let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+            else {
                 Task { @MainActor in
                     self?.artworkInFlight.remove(expectedID)
+                    if let self, self.artworkFailures.count > 80 {
+                        self.artworkFailures.removeAll()
+                    }
                     self?.artworkFailures.insert(expectedID)
                 }
                 return
@@ -485,18 +497,18 @@ final class NowPlayingService: NSObject {
             Task { @MainActor in
                 guard let self else { return }
                 self.artworkInFlight.remove(expectedID)
-                self.artworkCache[expectedID] = NSImage(
-                    cgImage: image,
-                    size: NSSize(width: image.width, height: image.height)
+                self.artworkCache.setObject(
+                    NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height)),
+                    forKey: expectedID as NSString
                 )
                 if let tint {
-                    self.tintCache[expectedID] = tint
+                    self.tintCache.setObject(tint, forKey: expectedID as NSString)
                 }
 
                 if var current = self.currentTrack, current.id == expectedID {
                     current = current.copy(
-                        withArtwork: self.artworkCache[expectedID],
-                        tint: self.tintCache[expectedID]
+                        withArtwork: self.artworkCache.object(forKey: expectedID as NSString),
+                        tint: self.tintCache.object(forKey: expectedID as NSString)
                     )
                     self.currentTrack = current
                     self.onTrackChanged?(current)
@@ -508,19 +520,21 @@ final class NowPlayingService: NSObject {
 
 // MARK: - Average artwork color
 
-private extension CGImage {
+extension CGImage {
     /// Downsamples the artwork to a single pixel to obtain a stable glow color.
-    func averageColor() -> NSColor? {
+    fileprivate func averageColor() -> NSColor? {
         var pixel = [UInt8](repeating: 0, count: 4)
-        guard let context = CGContext(
-            data: &pixel,
-            width: 1,
-            height: 1,
-            bitsPerComponent: 8,
-            bytesPerRow: 4,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else {
+        guard
+            let context = CGContext(
+                data: &pixel,
+                width: 1,
+                height: 1,
+                bitsPerComponent: 8,
+                bytesPerRow: 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+        else {
             return nil
         }
 

@@ -94,8 +94,9 @@ struct NotchLayout: Equatable {
         var notchWidth: CGFloat = 0
 
         if safeTop > 0,
-           let left = screen.auxiliaryTopLeftArea,
-           let right = screen.auxiliaryTopRightArea {
+            let left = screen.auxiliaryTopLeftArea,
+            let right = screen.auxiliaryTopRightArea
+        {
             notchWidth = max(0, screen.frame.width - left.width - right.width)
         }
 
@@ -105,7 +106,8 @@ struct NotchLayout: Equatable {
         }
 
         let notchHeight = notchWidth > 0 ? max(safeTop, 30) : 34
-        let collapsedWidth = notchWidth > 0
+        let collapsedWidth =
+            notchWidth > 0
             ? max(notchWidth + 150, 320)
             : 300
         let expandedWidth = min(maximumExpandedWidth, max(520, screen.frame.width - 120))

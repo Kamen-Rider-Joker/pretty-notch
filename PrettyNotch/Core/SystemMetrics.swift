@@ -20,11 +20,12 @@ struct SystemMetrics: Equatable {
         )
     }
 
-    var memoryUsedText: String {
-        ByteCountFormatter.string(fromByteCount: Int64(memoryUsedBytes), countStyle: .memory)
+    /// Compact labels for the metric card, e.g. "30.4 GB / 48 GB".
+    var memoryUsedShortText: String {
+        String(format: "%.1f GB", Double(memoryUsedBytes) / 1_073_741_824)
     }
 
-    var memoryTotalText: String {
-        ByteCountFormatter.string(fromByteCount: Int64(memoryTotalBytes), countStyle: .memory)
+    var memoryTotalShortText: String {
+        String(format: "%.0f GB", Double(memoryTotalBytes) / 1_073_741_824)
     }
 }

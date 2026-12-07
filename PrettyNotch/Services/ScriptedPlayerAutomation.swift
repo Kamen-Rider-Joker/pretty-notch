@@ -15,7 +15,7 @@ struct ScriptedPlayer: Equatable {
     static let supported: [ScriptedPlayer] = [
         ScriptedPlayer(bundleID: "com.apple.Music", displayName: "Music", kind: .music),
         ScriptedPlayer(bundleID: "com.spotify.client", displayName: "Spotify", kind: .spotify),
-        ScriptedPlayer(bundleID: "com.apple.QuickTimePlayerX", displayName: "QuickTime", kind: .quickTime)
+        ScriptedPlayer(bundleID: "com.apple.QuickTimePlayerX", displayName: "QuickTime", kind: .quickTime),
     ]
 
     static func running() -> [ScriptedPlayer] {
@@ -57,7 +57,10 @@ enum ScriptedPlaybackCommand {
 /// later. This fallback uses public automation APIs for the three players most
 /// people use with a notch utility. AppleScript instances are reused, and all
 /// execution is serialized on one queue, which is required for thread safety.
-final class ScriptedPlayerAutomation {
+///
+/// The class is marked `@unchecked Sendable` because ownership is confined to
+/// `NowPlayingService.automationQueue`; no other executor touches its state.
+final class ScriptedPlayerAutomation: @unchecked Sendable {
     private let separator = "\u{1E}"
     private var scripts: [String: NSAppleScript] = [:]
     private var commandScripts: [String: NSAppleScript] = [:]
@@ -180,66 +183,66 @@ final class ScriptedPlayerAutomation {
         switch player.kind {
         case .music:
             return """
-            with timeout of 3 seconds
-                tell application "Music"
-                    set stateText to (player state as text)
-                    if stateText is "stopped" then return ""
-                    try
-                        set t to current track
-                        set trackTitle to name of t
-                        set trackArtist to artist of t
-                        set trackAlbum to album of t
-                        set trackDuration to duration of t
-                        set trackPosition to player position
-                        return stateText & (ASCII character 30) & trackTitle & (ASCII character 30) & trackArtist & (ASCII character 30) & trackAlbum & (ASCII character 30) & (trackDuration as text) & (ASCII character 30) & (trackPosition as text)
-                    on error
-                        return ""
-                    end try
-                end tell
-            end timeout
-            """
+                with timeout of 3 seconds
+                    tell application "Music"
+                        set stateText to (player state as text)
+                        if stateText is "stopped" then return ""
+                        try
+                            set t to current track
+                            set trackTitle to name of t
+                            set trackArtist to artist of t
+                            set trackAlbum to album of t
+                            set trackDuration to duration of t
+                            set trackPosition to player position
+                            return stateText & (ASCII character 30) & trackTitle & (ASCII character 30) & trackArtist & (ASCII character 30) & trackAlbum & (ASCII character 30) & (trackDuration as text) & (ASCII character 30) & (trackPosition as text)
+                        on error
+                            return ""
+                        end try
+                    end tell
+                end timeout
+                """
         case .spotify:
             return """
-            with timeout of 3 seconds
-                tell application "Spotify"
-                    set stateText to (player state as text)
-                    if stateText is "stopped" then return ""
-                    try
-                        set t to current track
-                        set trackTitle to name of t
-                        set trackArtist to artist of t
-                        set trackAlbum to album of t
-                        set trackDuration to (duration of t) / 1000
-                        set trackPosition to player position
-                        return stateText & (ASCII character 30) & trackTitle & (ASCII character 30) & trackArtist & (ASCII character 30) & trackAlbum & (ASCII character 30) & (trackDuration as text) & (ASCII character 30) & (trackPosition as text)
-                    on error
-                        return ""
-                    end try
-                end tell
-            end timeout
-            """
+                with timeout of 3 seconds
+                    tell application "Spotify"
+                        set stateText to (player state as text)
+                        if stateText is "stopped" then return ""
+                        try
+                            set t to current track
+                            set trackTitle to name of t
+                            set trackArtist to artist of t
+                            set trackAlbum to album of t
+                            set trackDuration to (duration of t) / 1000
+                            set trackPosition to player position
+                            return stateText & (ASCII character 30) & trackTitle & (ASCII character 30) & trackArtist & (ASCII character 30) & trackAlbum & (ASCII character 30) & (trackDuration as text) & (ASCII character 30) & (trackPosition as text)
+                        on error
+                            return ""
+                        end try
+                    end tell
+                end timeout
+                """
         case .quickTime:
             return """
-            with timeout of 3 seconds
-                tell application "QuickTime Player"
-                    if (count of documents) is 0 then return ""
-                    try
-                        set d to front document
-                        if playing of d then
-                            set stateText to "playing"
-                        else
-                            set stateText to "paused"
-                        end if
-                        set trackTitle to name of d
-                        set trackDuration to duration of d
-                        set trackPosition to current time of d
-                        return stateText & (ASCII character 30) & trackTitle & (ASCII character 30) & "" & (ASCII character 30) & "" & (ASCII character 30) & (trackDuration as text) & (ASCII character 30) & (trackPosition as text)
-                    on error
-                        return ""
-                    end try
-                end tell
-            end timeout
-            """
+                with timeout of 3 seconds
+                    tell application "QuickTime Player"
+                        if (count of documents) is 0 then return ""
+                        try
+                            set d to front document
+                            if playing of d then
+                                set stateText to "playing"
+                            else
+                                set stateText to "paused"
+                            end if
+                            set trackTitle to name of d
+                            set trackDuration to duration of d
+                            set trackPosition to current time of d
+                            return stateText & (ASCII character 30) & trackTitle & (ASCII character 30) & "" & (ASCII character 30) & "" & (ASCII character 30) & (trackDuration as text) & (ASCII character 30) & (trackPosition as text)
+                        on error
+                            return ""
+                        end try
+                    end tell
+                end timeout
+                """
         }
     }
 
