@@ -29,7 +29,8 @@ final class NotchWindowController: NSObject {
     private var outsideSince: Date?
     private var lastCollapsedAt = Date.distantPast
     private var suppressHoverUntilPointerExit = false
-    private var isHiddenForCrowding = false
+    private var isOrderedOutForCrowding = false
+    private var crowdingHideTask: Task<Void, Never>?
     private var targetExpanded = false
     private var hasStarted = false
 
@@ -80,6 +81,8 @@ final class NotchWindowController: NSObject {
     }
 
     func stop() {
+        crowdingHideTask?.cancel()
+        crowdingHideTask = nil
         interactionTimer?.invalidate()
         interactionTimer = nil
         animationTimer?.invalidate()
@@ -94,9 +97,11 @@ final class NotchWindowController: NSObject {
         suppressHoverUntilPointerExit = false
         guard !targetExpanded else { return }
 
-        if isHiddenForCrowding {
-            isHiddenForCrowding = false
+        if isOrderedOutForCrowding {
+            isOrderedOutForCrowding = false
+            panel.setFrame(layout.frame(forWindowSize: currentWindowSize), display: false)
             panel.orderFrontRegardless()
+            panel.ignoresMouseEvents = false
         }
 
         targetExpanded = true
@@ -206,13 +211,40 @@ final class NotchWindowController: NSObject {
         let shouldHide = isCrowded && !isOpen
 
         if shouldHide {
-            guard !isHiddenForCrowding else { return }
-            isHiddenForCrowding = true
-            panel.orderOut(nil)
-        } else if isHiddenForCrowding {
-            isHiddenForCrowding = false
-            panel.setFrame(layout.frame(forWindowSize: currentWindowSize), display: false)
-            panel.orderFrontRegardless()
+            panel.ignoresMouseEvents = true
+            if !model.isCrowdingHidden {
+                model.updateCrowdingHidden(true)
+            }
+            scheduleCrowdingOrderOut()
+        } else {
+            crowdingHideTask?.cancel()
+            crowdingHideTask = nil
+
+            if isOrderedOutForCrowding {
+                isOrderedOutForCrowding = false
+                panel.setFrame(layout.frame(forWindowSize: currentWindowSize), display: false)
+                panel.orderFrontRegardless()
+            }
+
+            if model.isCrowdingHidden {
+                model.updateCrowdingHidden(false)
+            }
+            panel.ignoresMouseEvents = false
+        }
+    }
+
+    /// Waits for the SwiftUI shrink/fade before removing the window, so the
+    /// transparent window cannot intercept clicks or accessibility hit tests.
+    private func scheduleCrowdingOrderOut() {
+        guard !isOrderedOutForCrowding, crowdingHideTask == nil else { return }
+
+        crowdingHideTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.crowdingHideTask = nil
+            guard self.model.isCrowdingHidden, !self.targetExpanded else { return }
+            self.isOrderedOutForCrowding = true
+            self.panel.orderOut(nil)
         }
     }
 

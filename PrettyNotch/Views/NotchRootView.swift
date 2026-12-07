@@ -12,6 +12,10 @@ struct NotchRootView: View {
         model.reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.84)
     }
 
+    private var crowdingAnimation: Animation? {
+        model.reduceMotion ? nil : .easeInOut(duration: 0.26)
+    }
+
     var body: some View {
         GeometryReader { proxy in
             let layout = model.layout
@@ -30,6 +34,9 @@ struct NotchRootView: View {
                 content(proxy: proxy, layout: layout, shape: shape)
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
+            .scaleEffect(y: model.isCrowdingHidden ? 0.02 : 1, anchor: .top)
+            .opacity(model.isCrowdingHidden ? 0 : 1)
+            .animation(crowdingAnimation, value: model.isCrowdingHidden)
         }
         .environment(\.colorScheme, .dark)
     }
