@@ -20,6 +20,10 @@ struct NotchLayout: Equatable {
     /// visible surface can flare smoothly instead of ending in a hard 90° corner.
     static let topSeamRadius: CGFloat = 18
 
+    /// A small version of the same shoulder keeps the compact tab from meeting
+    /// the screen edge at a hard 90° corner.
+    static let collapsedSeamRadius: CGFloat = 12
+
     let screenFrame: CGRect
     let notchWidth: CGFloat
     let notchHeight: CGFloat

@@ -82,14 +82,16 @@ struct NotchRootView: View {
         .animation(contentAnimation, value: model.isExpanded)
     }
 
-    /// The shoulder grows only while the panel expands, so the compact notch pill
-    /// keeps its clean square-edged tab while the full panel gets a soft seam.
+    /// The compact tab keeps a subtle shoulder so it never meets the screen edge
+    /// at a hard 90°; the full panel flares a little wider while it expands.
     private func seamRadius(for windowWidth: CGFloat, layout: NotchLayout) -> CGFloat {
         let collapsedWidth = layout.collapsedWindowSize.width
         let expandedWidth = layout.expandedWindowSize.width
         guard expandedWidth > collapsedWidth else { return 0 }
 
         let progress = (windowWidth - collapsedWidth) / (expandedWidth - collapsedWidth)
-        return NotchLayout.topSeamRadius * min(max(progress, 0), 1)
+        let clamped = min(max(progress, 0), 1)
+        return NotchLayout.collapsedSeamRadius
+            + (NotchLayout.topSeamRadius - NotchLayout.collapsedSeamRadius) * clamped
     }
 }
