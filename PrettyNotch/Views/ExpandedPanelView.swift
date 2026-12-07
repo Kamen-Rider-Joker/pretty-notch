@@ -179,10 +179,32 @@ struct ExpandedPanelView: View {
 
             Spacer(minLength: 4)
 
-            Text("悬停展开 · 固定常驻")
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(Theme.tertiaryText)
-                .lineLimit(1)
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(menuBarStatus.color)
+                    .frame(width: 4, height: 4)
+
+                Text(menuBarStatus.text)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(menuBarStatus.warning ? Theme.peach : Theme.tertiaryText)
+                    .lineLimit(1)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("菜单栏保护")
+            .accessibilityValue(menuBarStatus.text)
         }
+    }
+
+    private var menuBarStatus: (text: String, color: Color, warning: Bool) {
+        if !model.hideWhenMenuBarCrowded {
+            return ("菜单栏保护：关", Theme.tertiaryText, false)
+        }
+        if !model.accessibilityGranted {
+            return ("菜单栏保护：待授权", Theme.peach, true)
+        }
+        if model.isMenuBarCrowded {
+            return ("菜单栏保护：拥挤", Theme.peach, true)
+        }
+        return ("菜单栏保护：开", Theme.mint, false)
     }
 }
