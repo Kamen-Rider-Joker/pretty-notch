@@ -15,7 +15,7 @@
 - **实时性能监控**：CPU、GPU、统一内存占用，附 32 个采样点的趋势线。
 - **灵动岛式音乐卡片**：显示封面（无封面时自动生成渐变占位）、标题、歌手/专辑、进度、动态波形，并提供上一首 / 播放暂停 / 下一首。
 - **20 款菜单栏图标**：全部来自 SF Symbols，可在设置窗口或菜单栏子菜单中即时切换，并持久化。
-- **低功耗设计**：后台串行队列采样、无 shell 子进程、收起时迷你波形保持静态、尊重“减弱动态效果”辅助功能设置。
+- **低功耗设计**：后台串行队列采样、媒体读取走内置适配器、收起时迷你波形保持静态、尊重“减弱动态效果”辅助功能设置。
 - **菜单栏拥挤时自动让位**：读取前台 App 菜单和右侧状态项的实际占位；状态持续 1 秒后才响应，避免菜单栏短暂变化造成闪烁。空间不足时收起状态向刘海中心缩短、两翼内容淡出，只留下原生刘海；空间恢复后反向伸长。首次使用需在设置中授权辅助功能。
 - **原生设置窗口**：行为、音乐权限、菜单栏图标、采样频率、关于。
 
@@ -51,21 +51,26 @@ make dist
 
 ## 音乐来源与权限
 
-macOS 15.4 起，系统收紧了私有 MediaRemote 框架：只有 Apple 签名或持有私有 entitlement 的进程才能读取全局 Now Playing 信息。因此本项目采用双路径：
+macOS 15.4 起，系统收紧了私有 MediaRemote 框架：只有 Apple 签名或持有私有 entitlement 的进程才能读取全局 Now Playing 信息。本项目按以下顺序读取：
 
-1. macOS 14.x：优先使用 MediaRemote，可获得系统级封面与所有注册播放器。
-2. macOS 15.4+：使用公开的 Apple Events 自动化读取以下播放器：
-   - Music
-   - Spotify
-   - QuickTime Player
+1. **内置 MediaRemoteAdapter（默认）**：随 App 打包的 Perl 脚本 + 私有框架，通过系统自带的 `/usr/bin/perl` 加载 MediaRemote。适用于 macOS 14+，支持 QQ 音乐、Music、Spotify、浏览器等所有向系统注册 Now Playing 的播放器，不依赖自动化或辅助功能授权。
+2. **macOS 14.x 直接 MediaRemote**：适配器不可用时回退，可取得系统级封面。
+3. **Apple Events 自动化**：适配器不可用时读取 Music、Spotify、QuickTime Player。
+4. **QQ 音乐辅助功能**：适配器不可用时读取其播放控制栏；需要辅助功能权限，并保持可访问窗口。
 
-第一次读取播放状态时，系统会弹出“Pretty Notch 想要控制 Music/Spotify/QuickTime”的授权提示。允许后即可显示歌曲与封面占位渐变，并可在面板内控制播放。如果误点了“不允许”，请在：
+使用内置适配器时不会弹出自动化提示。只有回退到 Apple Events 时，首次读取播放状态才会请求一次授权；如果误点了“不允许”，请在：
 
 **系统设置 › 隐私与安全性 › 自动化 › Pretty Notch**
 
-中重新开启，或在应用设置中点击“重新请求”。
+中重新开启，或在应用设置中点击“重新请求”。QQ 音乐的辅助功能回退与“菜单栏拥挤时隐藏”共用辅助功能权限。
 
-无封面时，应用会根据曲目信息生成稳定的渐变色调，因此不同歌曲仍然有自己的“岛”配色。
+无封面时，应用会根据曲目信息生成稳定的渐变色调，因此不同歌曲仍然有自己的“岛”配色。适配器路径默认不拉取封面二进制，以降低每轮 JSON 体积。
+
+QQ 音乐由内置适配器读取，即使主窗口关闭也能显示当前歌曲；没有封面时使用占位封面。
+
+![QQ 音乐读取效果](Screenshots/qq-music.png)
+
+内置适配器来自 [ungive/mediaremote-adapter](https://github.com/ungive/mediaremote-adapter)（MIT License），仅作为资源打包，不链接进应用。
 
 ## 辅助功能权限
 
@@ -79,7 +84,7 @@ macOS 15.4 起，系统收紧了私有 MediaRemote 框架：只有 Apple 签名�
 
 - **CPU / 内存**：直接读取 Mach host statistics，无子进程、无 shell 调用；默认每 2 秒采样一次，可在设置中改为 1 / 2 / 3 / 5 秒。
 - **GPU**：读取 IOAccelerator 的 `PerformanceStatistics`，不向 Metal 提交任何工作。
-- **音乐**：每 4 秒一次轻量轮询，并且只对正在运行的受支持播放器执行 AppleScript；AppleScript 编译结果按播放器缓存。
+- **音乐**：每 4 秒通过内置适配器读取一次系统 Now Playing；适配器不可用时才回退到 AppleScript / 辅助功能。
 - **动画**：弹簧计时器只在窗口尺寸变化时运行；波形由 Core Animation 在渲染服务器插值，不逐帧重建 SwiftUI；播放进度仅在展开时创建。Release 版在 M5 Pro 上实测展开播放约 0.8% CPU，收起后约 0.1–0.3% CPU。
 - **菜单栏空间**：授权后每 1.5 秒读取一次 Accessibility 元素边界，不截图、不轮询像素；前台 App 切换时立即复查。
 - **辅助功能**：系统开启“减弱动态效果”时，窗口直接切换、波形停止循环动画、SwiftUI 过渡关闭。
@@ -91,11 +96,11 @@ macOS 15.4 起，系统收紧了私有 MediaRemote 框架：只有 Apple 签名�
 PrettyNotch/
 ├── App/          # @main、AppDelegate、AppModel、Debug 预览夹具
 ├── Core/         # 刘海布局、硬件信息、指标模型、设计 token、20 款图标
-├── Services/     # 系统监控、Now Playing、AppleScript 播放器适配
+├── Services/     # 系统监控、Now Playing、MediaRemoteAdapter、播放器适配
 ├── Windows/      # NSPanel、弹簧窗口控制器、设置窗口
 ├── MenuBar/      # NSStatusItem 与 20 图标子菜单
 ├── Views/        # 岛屿形状、指标卡、音乐卡、设置界面
-└── Resources/    # Assets.xcassets / AppIcon
+└── Resources/    # Assets.xcassets / AppIcon / MediaRemoteAdapter 脚本与二进制
 Config/Info.plist
 PrettyNotch.xcodeproj
 Scripts/          # App Icon 生成脚本
@@ -127,7 +132,7 @@ Debug 构建支持从命令行生成窗口截图（不影响 Release）：
 
 ## 已知限制
 
-- MediaRemote 是私有 API，不适用于 Mac App Store；本项目面向本地自用与开源分发。
-- macOS 15.4+ 的第三方播放器（如网易云音乐、QQ 音乐）若没有脚本接口，无法读取 Now Playing；可等待系统开放公开 API，或接入 MediaRemote Adapter。
+- MediaRemote 是私有 API，且内置适配器通过 `/usr/bin/perl` 加载私有框架，不适用于 Mac App Store；本项目面向本地自用与开源分发。
+- 内置适配器只能读取向系统注册了 Now Playing 的播放器；未注册的播放器需要播放器自身提供脚本/辅助功能接口。QQ 音乐已通过适配器支持，适配器失败时才回退到辅助功能读取。
 - 应用没有做公证。Release 构建使用 ad-hoc 签名，首次打开可能需要在 Finder 中右键 → 打开。
 - 仅在单刘海屏 + 外接屏环境验证；多屏切换会重新计算刘海位置，但更复杂的拓扑（合盖、竖屏）仍建议实测。

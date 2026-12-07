@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import CoreGraphics
 import ImageIO
 
@@ -76,7 +77,18 @@ final class NowPlayingService: NSObject {
         label: "com.yong.prettynotch.player-automation",
         qos: .utility
     )
+    private let accessibilityQueue = DispatchQueue(
+        label: "com.yong.prettynotch.qqmusic-accessibility",
+        qos: .utility
+    )
+    private let adapterQueue = DispatchQueue(
+        label: "com.yong.prettynotch.media-remote-adapter",
+        qos: .utility
+    )
     private let automation = ScriptedPlayerAutomation()
+    private var accessibilityInFlight = false
+    private var adapterInFlight = false
+    private var usingAdapterTrack = false
     private var fallbackInFlight = false
     private var permissionDenied = false
     private var nextAutomationRetry = Date.distantPast
@@ -147,6 +159,9 @@ final class NowPlayingService: NSObject {
         artworkInFlight.removeAll()
         artworkFailures.removeAll()
         fallbackInFlight = false
+        accessibilityInFlight = false
+        adapterInFlight = false
+        usingAdapterTrack = false
         permissionDenied = false
         nextAutomationRetry = .distantPast
 
@@ -179,6 +194,17 @@ final class NowPlayingService: NSObject {
     }
 
     private func send(_ command: MediaCommand) {
+        if usingAdapterTrack {
+            let commandID = command.rawValue
+            adapterQueue.async { [weak self] in
+                _ = MediaRemoteAdapter.send(commandID)
+                Task { @MainActor in
+                    self?.scheduleRefresh(after: 0.35)
+                }
+            }
+            return
+        }
+
         if let bundleID = currentTrack?.sourceBundleID,
             let player = ScriptedPlayer.player(for: bundleID)
         {
@@ -197,6 +223,26 @@ final class NowPlayingService: NSObject {
                     if !sent {
                         _ = self?.sendCommand?(command.rawValue, nil)
                     }
+                    self?.scheduleRefresh(after: 0.35)
+                }
+            }
+            return
+        }
+
+        if currentTrack?.sourceBundleID == QQMusicAccessibility.bundleID,
+            let pid = QQMusicAccessibility.runningPID()
+        {
+            let qqCommand: QQMusicAccessibility.Command
+            switch command {
+            case .play: qqCommand = .play
+            case .pause: qqCommand = .pause
+            case .next: qqCommand = .next
+            case .previous: qqCommand = .previous
+            }
+
+            accessibilityQueue.async { [weak self] in
+                _ = QQMusicAccessibility.perform(qqCommand, pid: pid)
+                Task { @MainActor in
                     self?.scheduleRefresh(after: 0.35)
                 }
             }
@@ -267,6 +313,58 @@ final class NowPlayingService: NSObject {
     }
 
     private func refreshNow() {
+        requestAdapterNowPlaying()
+    }
+
+    /// The bundled adapter is the primary source on macOS 15.4+, where direct
+    /// MediaRemote access is blocked for third-party apps. If it returns nothing,
+    /// fall back to the direct/Apple Events/Accessibility paths.
+    private func requestAdapterNowPlaying() {
+        guard !adapterInFlight else { return }
+        adapterInFlight = true
+
+        adapterQueue.async { [weak self] in
+            let snapshot = MediaRemoteAdapter.fetch()
+            Task { @MainActor in
+                self?.applyAdapterResult(snapshot)
+            }
+        }
+    }
+
+    private func applyAdapterResult(_ snapshot: MediaRemoteAdapter.Snapshot?) {
+        adapterInFlight = false
+
+        guard let snapshot else {
+            usingAdapterTrack = false
+            refreshLegacyNowPlaying()
+            return
+        }
+
+        usingAdapterTrack = true
+        let identity =
+            snapshot.uniqueIdentifier.isEmpty
+            ? [snapshot.bundleIdentifier, snapshot.title, snapshot.artist].joined(separator: "|")
+            : snapshot.uniqueIdentifier
+
+        let track = NowPlayingTrack(
+            id: identity,
+            title: snapshot.title,
+            artist: snapshot.artist.isEmpty ? "未知艺术家" : snapshot.artist,
+            album: snapshot.album,
+            duration: snapshot.duration,
+            elapsedAtReference: snapshot.elapsed,
+            referenceDate: snapshot.timestamp,
+            playbackRate: snapshot.playbackRate,
+            artwork: nil,
+            tint: ScriptedPlayerAutomation.tint(for: identity),
+            sourceBundleID: snapshot.bundleIdentifier,
+            sourceName: sourceName(for: snapshot.bundleIdentifier)
+        )
+        setPermissionDenied(false)
+        publish(track)
+    }
+
+    private func refreshLegacyNowPlaying() {
         guard let getNowPlayingInfo else {
             requestScriptedNowPlaying()
             return
@@ -299,10 +397,8 @@ final class NowPlayingService: NSObject {
 
         let players = ScriptedPlayer.running()
         guard !players.isEmpty else {
-            if currentTrack != nil {
-                publish(nil)
-            }
             setPermissionDenied(false)
+            requestAccessibilityNowPlaying()
             return
         }
 
@@ -318,6 +414,7 @@ final class NowPlayingService: NSObject {
 
     private func applyScriptedResult(_ result: ScriptedPlayerAutomation.FetchResult) {
         fallbackInFlight = false
+        usingAdapterTrack = false
 
         guard let scripted = result.track else {
             if result.permissionDenied {
@@ -326,9 +423,7 @@ final class NowPlayingService: NSObject {
             } else {
                 setPermissionDenied(false)
             }
-            if currentTrack != nil {
-                publish(nil)
-            }
+            requestAccessibilityNowPlaying()
             return
         }
 
@@ -357,6 +452,58 @@ final class NowPlayingService: NSObject {
             sourceBundleID: scripted.player.bundleID,
             sourceName: scripted.player.displayName
         )
+        publish(track)
+    }
+
+    /// QQ Music does not publish Apple Events or readable MediaRemote data on
+    /// macOS 15.4+, but its transport bar exposes the current track through
+    /// Accessibility. This fallback is best-effort and requires the user to have
+    /// granted Accessibility (the same permission used by the menu bar guard).
+    private func requestAccessibilityNowPlaying() {
+        guard !accessibilityInFlight else { return }
+        guard AXIsProcessTrusted(), let pid = QQMusicAccessibility.runningPID() else {
+            if currentTrack != nil {
+                publish(nil)
+            }
+            return
+        }
+
+        accessibilityInFlight = true
+        accessibilityQueue.async { [weak self] in
+            let snapshot = QQMusicAccessibility.fetch(pid: pid)
+            Task { @MainActor in
+                self?.applyAccessibilityResult(snapshot)
+            }
+        }
+    }
+
+    private func applyAccessibilityResult(_ snapshot: QQMusicAccessibility.Snapshot?) {
+        accessibilityInFlight = false
+        usingAdapterTrack = false
+
+        guard let snapshot else {
+            if currentTrack != nil {
+                publish(nil)
+            }
+            return
+        }
+
+        let identity = ["qqmusic", snapshot.title, snapshot.artist].joined(separator: "|")
+        let track = NowPlayingTrack(
+            id: identity,
+            title: snapshot.title,
+            artist: snapshot.artist.isEmpty ? "未知艺术家" : snapshot.artist,
+            album: "",
+            duration: 0,
+            elapsedAtReference: 0,
+            referenceDate: Date(),
+            playbackRate: snapshot.isPlaying ? 1 : 0,
+            artwork: nil,
+            tint: ScriptedPlayerAutomation.tint(for: identity),
+            sourceBundleID: QQMusicAccessibility.bundleID,
+            sourceName: QQMusicAccessibility.displayName
+        )
+        setPermissionDenied(false)
         publish(track)
     }
 
@@ -458,6 +605,7 @@ final class NowPlayingService: NSObject {
         guard let bundleID = bundleID?.lowercased(), !bundleID.isEmpty else {
             return "正在播放"
         }
+        if bundleID.contains("qqmusic") { return "QQ 音乐" }
         if bundleID.contains("music") { return "Music" }
         if bundleID.contains("spotify") { return "Spotify" }
         if bundleID.contains("podcasts") { return "播客" }

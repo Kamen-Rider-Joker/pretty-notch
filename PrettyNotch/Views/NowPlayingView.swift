@@ -91,43 +91,47 @@ struct NowPlayingView: View {
                 model.onNextTrack?()
             }
 
-            TimelineView(.periodic(from: .now, by: 0.5)) { timeline in
-                let elapsed = track.elapsed(at: timeline.date)
-                let progress = track.progress(at: timeline.date)
+            if track.duration > 0 {
+                TimelineView(.periodic(from: .now, by: 0.5)) { timeline in
+                    let elapsed = track.elapsed(at: timeline.date)
+                    let progress = track.progress(at: timeline.date)
 
-                HStack(spacing: 7) {
-                    Text(TrackTimeFormatter.string(from: elapsed))
-                        .font(.system(size: 10, weight: .medium, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(Theme.tertiaryText)
-                        .frame(width: 28, alignment: .trailing)
+                    HStack(spacing: 7) {
+                        Text(TrackTimeFormatter.string(from: elapsed))
+                            .font(.system(size: 10, weight: .medium, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.tertiaryText)
+                            .frame(width: 28, alignment: .trailing)
 
-                    GeometryReader { proxy in
-                        ZStack(alignment: .leading) {
-                            Capsule()
-                                .fill(Color.white.opacity(0.12))
-                            Capsule()
-                                .fill(
-                                    LinearGradient(
-                                        colors: [accent, accent.opacity(0.65)],
-                                        startPoint: .leading,
-                                        endPoint: .trailing
+                        GeometryReader { proxy in
+                            ZStack(alignment: .leading) {
+                                Capsule()
+                                    .fill(Color.white.opacity(0.12))
+                                Capsule()
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [accent, accent.opacity(0.65)],
+                                            startPoint: .leading,
+                                            endPoint: .trailing
+                                        )
                                     )
-                                )
-                                .frame(width: max(0, proxy.size.width * progress))
+                                    .frame(width: max(0, proxy.size.width * progress))
+                            }
                         }
-                    }
-                    .frame(height: 3)
-                    .accessibilityElement()
-                    .accessibilityLabel("播放进度")
-                    .accessibilityValue("\(Int(progress * 100))%")
+                        .frame(height: 3)
+                        .accessibilityElement()
+                        .accessibilityLabel("播放进度")
+                        .accessibilityValue("\(Int(progress * 100))%")
 
-                    Text(TrackTimeFormatter.string(from: track.duration))
-                        .font(.system(size: 10, weight: .medium, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(Theme.tertiaryText)
-                        .frame(width: 28, alignment: .leading)
+                        Text(TrackTimeFormatter.string(from: track.duration))
+                            .font(.system(size: 10, weight: .medium, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.tertiaryText)
+                            .frame(width: 28, alignment: .leading)
+                    }
                 }
+            } else {
+                Spacer(minLength: 0)
             }
         }
         .frame(height: 24)
@@ -177,12 +181,12 @@ struct NowPlayingView: View {
 
     private var idleDetail: String {
         if model.musicPermissionDenied {
-            return "允许 Pretty Notch 控制 Music、Spotify 或 QuickTime 后即可显示歌曲。"
+            return "允许 Pretty Notch 控制 Music、Spotify 或 QuickTime；QQ 音乐通过辅助功能读取。"
         }
         if !model.musicAvailable {
             return "系统未提供 Now Playing 接口，音乐信息暂不可用。"
         }
-        return "在 Music、Spotify 或 QuickTime 中开始播放，这里会自动同步。"
+        return "在 Music、Spotify、QuickTime 或 QQ 音乐中开始播放，这里会自动同步。"
     }
 
     // MARK: - Surface

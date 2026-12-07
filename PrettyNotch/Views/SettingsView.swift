@@ -129,7 +129,7 @@ struct SettingsView: View {
     private var musicSection: some View {
         settingsSection(
             title: "音乐",
-            subtitle: "通过系统 Now Playing 读取；系统限制时使用播放器自动化。"
+            subtitle: "通过内置适配器读取；失败时回退到播放器自动化。"
         ) {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -137,13 +137,13 @@ struct SettingsView: View {
                         Circle()
                             .fill(model.musicPermissionDenied ? Theme.peach : Theme.mint)
                             .frame(width: 5, height: 5)
-                        Text(model.musicPermissionDenied ? "自动化权限未授予" : "自动读取 Music / Spotify / QuickTime")
+                        Text(model.musicPermissionDenied ? "自动化权限未授予" : "自动读取系统 Now Playing")
                             .font(.system(size: 13, weight: .medium))
                     }
                     Text(
                         model.musicPermissionDenied
                             ? "前往 系统设置 › 隐私与安全性 › 自动化，允许 Pretty Notch 控制播放器。"
-                            : "首次读取播放状态时，系统会请求一次自动化授权。"
+                            : "优先使用内置 MediaRemoteAdapter；适配器不可用时回退到 Music / Spotify / QuickTime 自动化。"
                     )
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
