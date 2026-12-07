@@ -223,7 +223,7 @@ final class NotchWindowController: NSObject {
         scheduleCrowdingDecision(shouldHide: shouldHide)
     }
 
-    /// Waits 1.5 s before reacting, so a menu bar that briefly fills and clears
+    /// Waits 1 s before reacting, so a menu bar that briefly fills and clears
     /// does not make the compact bar flicker in and out.
     private func scheduleCrowdingDecision(shouldHide: Bool) {
         if crowdingDecisionTask != nil, pendingCrowdingShouldHide == shouldHide {
@@ -233,7 +233,7 @@ final class NotchWindowController: NSObject {
         crowdingDecisionTask?.cancel()
         pendingCrowdingShouldHide = shouldHide
         crowdingDecisionTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
             guard let self, !Task.isCancelled else { return }
             self.crowdingDecisionTask = nil
             guard let pending = self.pendingCrowdingShouldHide else { return }
