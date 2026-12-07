@@ -1,10 +1,9 @@
 import AppKit
 import CoreGraphics
 
-// Generates the 1024 pt master app icon. The design is intentionally reduced:
-// a pale, quiet panel, the black notch tab, and a single mint waveform. There
-// are no readout pills, gradients inside the tab, or extra accents.
-// Run with: swift Scripts/generate_app_icon.swift
+// Generates the 1024 pt master app icon. The mark is deliberately abstract:
+// a graphite panel and a single mint waveform, with no notch silhouette or
+// metric readouts. Run with: swift Scripts/generate_app_icon.swift
 
 let size = 1024
 let colorSpace = CGColorSpaceCreateDeviceRGB()
@@ -49,36 +48,18 @@ func rounded(_ rect: CGRect, _ radius: CGFloat) -> CGPath {
     CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
 }
 
-func notchTab(_ rect: CGRect, radius: CGFloat) -> CGPath {
-    let path = CGMutablePath()
-    path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-    path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-    path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - radius))
-    path.addQuadCurve(
-        to: CGPoint(x: rect.maxX - radius, y: rect.maxY),
-        control: CGPoint(x: rect.maxX, y: rect.maxY)
-    )
-    path.addLine(to: CGPoint(x: rect.minX + radius, y: rect.maxY))
-    path.addQuadCurve(
-        to: CGPoint(x: rect.minX, y: rect.maxY - radius),
-        control: CGPoint(x: rect.minX, y: rect.maxY)
-    )
-    path.closeSubpath()
-    return path
-}
-
 // Icon silhouette: an 824 pt rounded square centered in the 1024 pt canvas.
 let outer = rounded(CGRect(x: 100, y: 100, width: 824, height: 824), 185)
 
-// A soft ambient shadow lifts the pale panel off a white Finder background.
+// A soft ambient shadow gives the dark panel a clean edge in light UIs.
 context.saveGState()
 context.setShadow(
-    offset: CGSize(width: 0, height: 10),
-    blur: 34,
-    color: color(0x081019, 0.22)
+    offset: CGSize(width: 0, height: 8),
+    blur: 30,
+    color: color(0x081019, 0.18)
 )
 context.addPath(outer)
-context.setFillColor(color(0xFCFCFD))
+context.setFillColor(color(0x24262B))
 context.fillPath()
 context.restoreGState()
 
@@ -86,52 +67,46 @@ context.saveGState()
 context.addPath(outer)
 context.clip()
 context.drawLinearGradient(
-    gradient([color(0xF7F9FC), color(0xE9EFF5), color(0xD3DEE9)], [0, 0.54, 1]),
-    start: CGPoint(x: 170, y: 100),
+    gradient([color(0x24262B), color(0x141519), color(0x08090B)], [0, 0.56, 1]),
+    start: CGPoint(x: 160, y: 100),
     end: CGPoint(x: 860, y: 930),
     options: []
 )
+// A very low ambient sheen keeps the top edge from reading as flat black.
+context.setBlendMode(.screen)
+context.drawRadialGradient(
+    gradient([color(0xFFFFFF, 0.08), color(0xFFFFFF, 0.0)], [0, 1]),
+    startCenter: CGPoint(x: 512, y: 230),
+    startRadius: 0,
+    endCenter: CGPoint(x: 512, y: 230),
+    endRadius: 520,
+    options: []
+)
+context.setBlendMode(.normal)
 context.restoreGState()
 
-// A cool-gray edge keeps the pale panel legible from 16 pt to 1024 pt.
+// A quiet rim keeps the icon visible on darker wallpapers and in the Dock.
 context.saveGState()
 context.addPath(outer)
 context.setLineWidth(2.5)
-context.setStrokeColor(color(0x9DACBC, 0.48))
+context.setStrokeColor(color(0x8E949E, 0.30))
 context.strokePath()
 context.restoreGState()
 
-// The foreground is clipped to the icon silhouette so the tab's shadow stays
-// inside the icon instead of bleeding into the transparent margin.
-context.saveGState()
-context.addPath(outer)
-context.clip()
-
-let tab = notchTab(CGRect(x: 256, y: 100, width: 512, height: 254), radius: 86)
-context.saveGState()
-context.setShadow(offset: CGSize(width: 0, height: 12), blur: 32, color: color(0x000000, 0.18))
-context.addPath(tab)
-context.setFillColor(color(0x000000))
-context.fillPath()
-context.restoreGState()
-
-// One mint waveform, using the same accent as the CPU readout in the panel.
-let mint = color(0x66F0C2)
-let barWidth: CGFloat = 52
-let barGap: CGFloat = 28
-let heights: [CGFloat] = [72, 118, 88]
+// One centered mint waveform, with no container or extra decoration.
+let barWidth: CGFloat = 64
+let barGap: CGFloat = 34
+let heights: [CGFloat] = [92, 152, 116]
 let totalWidth = CGFloat(heights.count) * barWidth + CGFloat(heights.count - 1) * barGap
 var barX = 512 - totalWidth / 2
 
 for height in heights {
-    let bar = CGRect(x: barX, y: 226 - height / 2, width: barWidth, height: height)
+    let bar = CGRect(x: barX, y: 512 - height / 2, width: barWidth, height: height)
     context.addPath(rounded(bar, barWidth / 2))
-    context.setFillColor(mint)
+    context.setFillColor(color(0x66F0C2))
     context.fillPath()
     barX += barWidth + barGap
 }
-
-context.restoreGState()
 
 guard let image = context.makeImage() else { fatalError("Unable to render image") }
 let rendered = NSBitmapImageRep(cgImage: image)
