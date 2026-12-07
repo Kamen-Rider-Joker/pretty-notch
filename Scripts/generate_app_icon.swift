@@ -93,15 +93,17 @@ context.setStrokeColor(color(0x8E949E, 0.30))
 context.strokePath()
 context.restoreGState()
 
-// One centered mint waveform, with no container or extra decoration.
+// One centered mint waveform, with no container or extra decoration. All
+// three bars share a baseline so the mark reads as one signal, not a cluster.
 let barWidth: CGFloat = 64
 let barGap: CGFloat = 34
 let heights: [CGFloat] = [92, 152, 116]
 let totalWidth = CGFloat(heights.count) * barWidth + CGFloat(heights.count - 1) * barGap
+let baseline: CGFloat = 588
 var barX = 512 - totalWidth / 2
 
 for height in heights {
-    let bar = CGRect(x: barX, y: 512 - height / 2, width: barWidth, height: height)
+    let bar = CGRect(x: barX, y: baseline - height, width: barWidth, height: height)
     context.addPath(rounded(bar, barWidth / 2))
     context.setFillColor(color(0x66F0C2))
     context.fillPath()
