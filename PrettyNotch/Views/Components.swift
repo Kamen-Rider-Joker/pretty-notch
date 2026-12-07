@@ -332,7 +332,6 @@ struct ArtworkView: View {
             )
             .clipShape(RoundedRectangle(cornerRadius: size * 0.2, style: .continuous))
         )
-        .shadow(color: tint.opacity(0.22), radius: 14, x: 0, y: 8)
         .accessibilityHidden(true)
     }
 }

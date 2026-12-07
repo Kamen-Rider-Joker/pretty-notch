@@ -4,7 +4,7 @@ import SwiftUI
 ///
 /// The background and every control are clipped to the live island silhouette.
 /// During the spring resize, the shape is recalculated from the window's real
-/// size, which produces one continuous morph rather than a fade between states.
+/// size, producing one continuous rounded-island morph.
 struct NotchRootView: View {
     @ObservedObject var model: AppModel
 
@@ -15,11 +15,13 @@ struct NotchRootView: View {
     var body: some View {
         GeometryReader { proxy in
             let layout = model.layout
+            let visibleHeight = max(0, proxy.size.height - NotchLayout.topInset)
+            let radius = min(30, visibleHeight / 2)
             let shape = NotchIslandShape(
-                notchWidth: layout.notchWidth,
-                topBarWidth: layout.topBarWidth,
-                shadowInset: NotchLayout.shadowInset,
-                bottomInset: NotchLayout.bottomInset
+                topInset: NotchLayout.topInset,
+                horizontalInset: 0,
+                bottomInset: 0,
+                cornerRadius: radius
             )
 
             ZStack(alignment: .top) {
@@ -61,22 +63,20 @@ struct NotchRootView: View {
 
             shape.stroke(Theme.specularStroke, lineWidth: 0.8)
         }
-        .compositingGroup()
-        .shadow(color: .black.opacity(0.58), radius: 24, x: 0, y: 12)
     }
 
     // MARK: - Content
 
     private func content(proxy: GeometryProxy, layout: NotchLayout, shape: NotchIslandShape) -> some View {
-        ZStack(alignment: .top) {
-            NeckStatusBar(model: model)
-                .frame(
-                    width: layout.topBarWidth,
-                    height: max(layout.notchHeight, 34)
-                )
+        let barHeight = max(layout.notchHeight, 34)
+        let barWidth = max(0, proxy.size.width)
+
+        return ZStack(alignment: .top) {
+            NeckStatusBar(model: model, width: barWidth)
+                .frame(width: barWidth, height: barHeight)
                 .position(
                     x: proxy.size.width / 2,
-                    y: max(layout.notchHeight, 34) / 2
+                    y: NotchLayout.topInset + barHeight / 2
                 )
 
             if model.isExpanded {
@@ -87,7 +87,7 @@ struct NotchRootView: View {
                     )
                     .position(
                         x: proxy.size.width / 2,
-                        y: layout.expandedVisibleSize.height / 2
+                        y: NotchLayout.topInset + layout.expandedVisibleSize.height / 2
                     )
                     .transition(.opacity.combined(with: .offset(y: -8)))
             }

@@ -2,11 +2,11 @@ import AppKit
 
 /// Geometry for the notch overlay in global screen coordinates.
 ///
-/// The panel is deliberately larger than the visible island: the extra margin is
-/// reserved for the SwiftUI drop shadow, which cannot escape the window bounds.
+/// The visible island floats four points below the screen's top edge. Keeping the
+/// window exactly the size of the island means there is no shadow margin and no
+/// invisible click-catching frame around the rounded surface.
 struct NotchLayout: Equatable {
-    static let shadowInset: CGFloat = 28
-    static let bottomInset: CGFloat = 26
+    static let topInset: CGFloat = 4
     static let maximumExpandedWidth: CGFloat = 660
     static let expandedHeight: CGFloat = 396
 
@@ -15,11 +15,6 @@ struct NotchLayout: Equatable {
     let notchHeight: CGFloat
     let collapsedWidth: CGFloat
     let expandedWidth: CGFloat
-
-    /// Width of the narrow "neck" that hugs the physical notch.
-    var topBarWidth: CGFloat {
-        min(expandedWidth, max(notchWidth + 150, 300))
-    }
 
     var collapsedVisibleSize: CGSize {
         CGSize(width: collapsedWidth, height: max(notchHeight, 34))
@@ -40,31 +35,37 @@ struct NotchLayout: Equatable {
         windowSize(forVisible: expandedVisibleSize)
     }
 
-    /// Interaction area while collapsed. The extra padding makes the small wings forgiving.
+    /// Interaction area while collapsed. Includes the physical notch itself, which
+    /// sits partly above the floating pill.
     var collapsedHotZone: CGRect {
-        visibleScreenRect(expanded: false).insetBy(dx: -10, dy: -12)
+        let visible = visibleScreenRect(expanded: false)
+        let barHeight = max(notchHeight, 34)
+        let notchBand = CGRect(
+            x: visible.minX,
+            y: screenFrame.maxY - Self.topInset - barHeight,
+            width: visible.width,
+            height: Self.topInset + barHeight
+        )
+        return visible.insetBy(dx: -10, dy: -8).union(notchBand)
     }
 
     /// Interaction area while expanded. A little padding prevents flicker at the edge.
     var expandedHotZone: CGRect {
-        visibleScreenRect(expanded: true).insetBy(dx: -12, dy: -12)
+        visibleScreenRect(expanded: true).insetBy(dx: -10, dy: -10)
     }
 
     func visibleScreenRect(expanded: Bool) -> CGRect {
         let size = expanded ? expandedVisibleSize : collapsedVisibleSize
         return CGRect(
             x: screenFrame.midX - size.width / 2,
-            y: screenFrame.maxY - size.height,
+            y: screenFrame.maxY - Self.topInset - size.height,
             width: size.width,
             height: size.height
         )
     }
 
     func windowSize(forVisible size: CGSize) -> CGSize {
-        CGSize(
-            width: size.width + Self.shadowInset * 2,
-            height: size.height + Self.bottomInset
-        )
+        CGSize(width: size.width, height: Self.topInset + size.height)
     }
 
     func frame(forWindowSize size: CGSize) -> CGRect {

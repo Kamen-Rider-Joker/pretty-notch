@@ -1,15 +1,16 @@
 import SwiftUI
 
-/// The always-visible strip that lives in the notch wings.
+/// The always-visible strip along the top of the island.
 ///
-/// Left: live CPU load. Right: compact artwork plus an animated waveform. This
-/// strip remains visible during expansion, so the island feels continuous rather
-/// than swapped out for a different surface.
+/// Left: live CPU load. Right: compact artwork plus a static waveform. The strip
+/// remains visible during expansion, so the island feels continuous rather than
+/// swapped out for a different surface.
 struct NeckStatusBar: View {
     @ObservedObject var model: AppModel
+    let width: CGFloat
 
     private var wingWidth: CGFloat {
-        max(0, (model.layout.topBarWidth - model.layout.notchWidth) / 2)
+        max(0, (width - model.layout.notchWidth) / 2)
     }
 
     private var cpuText: String {
@@ -31,13 +32,14 @@ struct NeckStatusBar: View {
                     .monospacedDigit()
                     .foregroundStyle(Theme.primaryText.opacity(0.86))
             }
-            .frame(width: max(0, wingWidth - 10), alignment: .trailing)
+            .frame(width: max(0, wingWidth - 14), alignment: .leading)
+            .padding(.leading, 14)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("CPU 使用率")
             .accessibilityValue(cpuText)
 
             Spacer(minLength: 0)
-                .frame(width: model.layout.notchWidth + 20)
+                .frame(width: model.layout.notchWidth)
 
             HStack(spacing: 4) {
                 if let artwork = model.track?.artwork {
@@ -58,16 +60,17 @@ struct NeckStatusBar: View {
                 }
 
                 WaveformView(
-                    isPlaying: (model.track?.isPlaying ?? false) && !model.reduceMotion,
+                    isPlaying: model.track?.isPlaying ?? false,
                     color: model.track.map { Color(artworkTint: $0.tint) } ?? Theme.secondaryText,
                     barCount: 4,
                     animated: false
                 )
                 .frame(width: 18, height: 12)
             }
-            .frame(width: max(0, wingWidth - 10), alignment: .leading)
+            .frame(width: max(0, wingWidth - 14), alignment: .trailing)
+            .padding(.trailing, 14)
         }
-        .frame(width: model.layout.topBarWidth, height: max(model.layout.notchHeight, 34))
+        .frame(width: max(0, width), height: max(model.layout.notchHeight, 34))
         .accessibilityElement(children: .contain)
     }
 }
