@@ -5,6 +5,16 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var model: AppModel
 
+    /// The settings window is fixed at 840 × 700 pt. These three row heights
+    /// let both columns share the same card top and bottom edges.
+    private enum Metrics {
+        static let rowSpacing: CGFloat = 16
+        static let columnSpacing: CGFloat = 16
+        static let firstRowHeight: CGFloat = 260
+        static let secondRowHeight: CGFloat = 123
+        static let thirdRowHeight: CGFloat = 142
+    }
+
     private var version: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
     }
@@ -14,20 +24,24 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 16) {
                 header
 
-                HStack(alignment: .top, spacing: 16) {
-                    VStack(spacing: 16) {
+                VStack(spacing: Metrics.rowSpacing) {
+                    settingsRow(height: Metrics.firstRowHeight) {
                         behaviorSection
-                        musicSection
-                        performanceSection
-                    }
-                    .frame(maxWidth: .infinity, alignment: .top)
-
-                    VStack(spacing: 16) {
+                    } right: {
                         iconSection
-                        aboutSection
+                    }
+
+                    settingsRow(height: Metrics.secondRowHeight) {
+                        musicSection
+                    } right: {
                         lyricsSection
                     }
-                    .frame(width: 360, alignment: .top)
+
+                    settingsRow(height: Metrics.thirdRowHeight) {
+                        performanceSection
+                    } right: {
+                        aboutSection
+                    }
                 }
             }
             .padding(22)
@@ -110,12 +124,6 @@ struct SettingsView: View {
 
                         Spacer(minLength: 8)
 
-                        Button("去授权") {
-                            model.onRequestAccessibility?()
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-
                         Button("系统设置") {
                             model.onOpenAccessibilitySettings?()
                         }
@@ -184,8 +192,8 @@ struct SettingsView: View {
         ) {
             VStack(alignment: .leading, spacing: 10) {
                 LazyVGrid(
-                    columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5),
-                    spacing: 8
+                    columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 7),
+                    spacing: 6
                 ) {
                     ForEach(MenuBarIcon.allCases) { icon in
                         IconChoiceCell(
@@ -195,15 +203,10 @@ struct SettingsView: View {
                             model.menuBarIcon = icon
                         }
                     }
-                }
 
-                HStack {
-                    Spacer()
-                    Button("恢复默认图标") {
+                    ResetIconCell {
                         model.menuBarIcon = .waveform
                     }
-                    .buttonStyle(.link)
-                    .font(.system(size: 11))
                 }
             }
         }
@@ -245,11 +248,16 @@ struct SettingsView: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Theme.mint)
 
-                    Text("原生 SwiftUI · 无统计上报 · 歌词按需在线匹配")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("原生 SwiftUI · 无统计上报 · 歌词按需在线匹配")
+                        Text("系统指标仅在本机处理；歌词匹配只发送歌名与歌手。")
+                    }
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
+
+                Spacer(minLength: 10)
 
                 HStack {
                     Spacer()
@@ -268,6 +276,18 @@ struct SettingsView: View {
     }
 
     // MARK: - Building blocks
+
+    private func settingsRow<Left: View, Right: View>(
+        height: CGFloat,
+        @ViewBuilder left: () -> Left,
+        @ViewBuilder right: () -> Right
+    ) -> some View {
+        HStack(alignment: .top, spacing: Metrics.columnSpacing) {
+            left().frame(maxWidth: .infinity)
+            right().frame(maxWidth: .infinity)
+        }
+        .frame(height: height)
+    }
 
     private func settingsSection<Content: View>(
         title: String,
@@ -288,7 +308,7 @@ struct SettingsView: View {
             content()
         }
         .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(Color(nsColor: .controlBackgroundColor))
@@ -362,5 +382,42 @@ private struct IconChoiceCell: View {
         .accessibilityLabel(Text("\(icon.title)图标"))
         .accessibilityValue(Text(isSelected ? "已选择" : ""))
         .help(icon.title)
+    }
+}
+
+/// The 21st cell in the icon grid. It restores the default waveform icon while
+/// keeping the grid at exactly 7 × 3 cells, so every row stays aligned.
+private struct ResetIconCell: View {
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                Image(systemName: "arrow.counterclockwise")
+                    .font(.system(size: 18, weight: .regular))
+                    .frame(height: 21)
+                Text("默认")
+                    .font(.system(size: 10, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 54)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.primary.opacity(isHovering ? 0.05 : 0))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(Color(nsColor: .separatorColor).opacity(0.5), lineWidth: 0.6)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .accessibilityLabel(Text("恢复默认图标"))
+        .help("恢复默认图标")
     }
 }
