@@ -27,6 +27,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         #endif
 
+        // Refresh the icon from the bundle instead of relying on the system's
+        // per-bundle icon cache, which can keep a previous release's artwork.
+        NSApp.applicationIconImage = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
+
         model = AppModel()
         systemMonitor = SystemMonitor()
         menuBarSpaceMonitor = MenuBarSpaceMonitor()
@@ -228,7 +232,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Never leave the island covering the settings window while it opens.
         notchController?.collapseImmediately()
         if settingsWindowController == nil {
-            settingsWindowController = SettingsWindowController(model: model)
+            let controller = SettingsWindowController(model: model)
+            controller.onClose = { [weak self] in
+                self?.settingsWindowController = nil
+            }
+            settingsWindowController = controller
         }
         NSApp.activate(ignoringOtherApps: true)
         settingsWindowController?.showWindow(nil)

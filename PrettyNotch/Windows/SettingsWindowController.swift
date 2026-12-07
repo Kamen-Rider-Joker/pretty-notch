@@ -6,7 +6,10 @@ import SwiftUI
 /// Keeping this outside SwiftUI's Settings scene means the menu bar item can open
 /// it directly while the app remains an accessory (no Dock icon).
 @MainActor
-final class SettingsWindowController: NSWindowController {
+final class SettingsWindowController: NSWindowController, NSWindowDelegate {
+    /// Lets the app release the whole SwiftUI hierarchy after the window closes.
+    var onClose: (() -> Void)?
+
     init(model: AppModel) {
         let hosting = NSHostingController(rootView: SettingsView(model: model))
         let window = NSWindow(
@@ -26,6 +29,11 @@ final class SettingsWindowController: NSWindowController {
         window.titlebarAppearsTransparent = false
 
         super.init(window: window)
+        window.delegate = self
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        onClose?()
     }
 
     @available(*, unavailable)

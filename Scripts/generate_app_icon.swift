@@ -1,184 +1,222 @@
 import AppKit
 import CoreGraphics
 
-// Generates the 1024 pt master app icon used by the asset catalog.
+// Generates the 1024 pt master app icon. The design is a light, squircle-like
+// panel with a black notch tab, a live waveform, and the three metric colors.
 // Run with: swift Scripts/generate_app_icon.swift
+
 let size = 1024
 let colorSpace = CGColorSpaceCreateDeviceRGB()
-guard let context = CGContext(
-    data: nil,
-    width: size,
-    height: size,
-    bitsPerComponent: 8,
-    bytesPerRow: 0,
-    space: colorSpace,
-    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-) else { fatalError("Unable to create bitmap context") }
 
-let rect = CGRect(x: 0, y: 0, width: size, height: size)
-let cornerRadius: CGFloat = 230
+guard
+    let bitmap = NSBitmapImageRep(
+        bitmapDataPlanes: nil,
+        pixelsWide: size,
+        pixelsHigh: size,
+        bitsPerSample: 8,
+        samplesPerPixel: 4,
+        hasAlpha: true,
+        isPlanar: false,
+        colorSpaceName: .deviceRGB,
+        bytesPerRow: 0,
+        bitsPerPixel: 0
+    ),
+    let graphics = NSGraphicsContext(bitmapImageRep: bitmap)
+else { fatalError("Unable to create bitmap") }
 
-// Work in top-left origin coordinates for predictable composition.
+let context = graphics.cgContext
+context.setAllowsAntialiasing(true)
+context.setShouldAntialias(true)
+context.interpolationQuality = .high
 context.translateBy(x: 0, y: CGFloat(size))
 context.scaleBy(x: 1, y: -1)
 
-let rounded = CGPath(roundedRect: rect.insetBy(dx: 4, dy: 4), cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
-context.addPath(rounded)
-context.clip()
-
-// Background gradient.
-let backgroundColors = [
-    CGColor(red: 0.075, green: 0.145, blue: 0.155, alpha: 1),
-    CGColor(red: 0.028, green: 0.032, blue: 0.060, alpha: 1),
-    CGColor(red: 0.012, green: 0.012, blue: 0.020, alpha: 1)
-] as CFArray
-if let gradient = CGGradient(colorsSpace: colorSpace, colors: backgroundColors, locations: [0, 0.52, 1]) {
-    context.drawLinearGradient(
-        gradient,
-        start: CGPoint(x: 160, y: 930),
-        end: CGPoint(x: 860, y: 80),
-        options: []
+func color(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
+    CGColor(
+        srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
+        green: CGFloat((hex >> 8) & 0xFF) / 255,
+        blue: CGFloat(hex & 0xFF) / 255,
+        alpha: alpha
     )
 }
 
-// Aurora wash behind the island.
-let auroraColors = [
-    CGColor(red: 0.24, green: 0.96, blue: 0.76, alpha: 0.48),
-    CGColor(red: 0.34, green: 0.42, blue: 1.0, alpha: 0.22),
-    CGColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 0)
-] as CFArray
-if let aurora = CGGradient(colorsSpace: colorSpace, colors: auroraColors, locations: [0, 0.55, 1]) {
-    context.drawRadialGradient(
-        aurora,
-        startCenter: CGPoint(x: 470, y: 770),
-        startRadius: 0,
-        endCenter: CGPoint(x: 512, y: 610),
-        endRadius: 470,
-        options: [.drawsAfterEndLocation]
-    )
+func gradient(_ colors: [CGColor], _ locations: [CGFloat]) -> CGGradient {
+    CGGradient(colorsSpace: colorSpace, colors: colors as CFArray, locations: locations)!
 }
 
-// Soft bloom behind the island.
-context.saveGState()
-context.setShadow(offset: .zero, blur: 80, color: CGColor(red: 0.35, green: 0.94, blue: 0.78, alpha: 0.36))
-let bloom = CGPath(roundedRect: CGRect(x: 230, y: 250, width: 564, height: 520), cornerWidth: 180, cornerHeight: 180, transform: nil)
-context.addPath(bloom)
-context.setFillColor(CGColor(red: 0.12, green: 0.72, blue: 0.58, alpha: 0.55))
-context.fillPath()
-context.restoreGState()
-
-// Signature island silhouette: narrow neck, flared shoulders, rounded bottom.
-let island = CGMutablePath()
-let neckLeft: CGFloat = 364
-let neckRight: CGFloat = 660
-let shoulderLeft: CGFloat = 156
-let shoulderRight: CGFloat = 868
-let topY: CGFloat = 206
-let flareY: CGFloat = 416
-let bottomY: CGFloat = 824
-let bottomRadius: CGFloat = 118
-let topRadius: CGFloat = 34
-
-island.move(to: CGPoint(x: neckLeft + topRadius, y: topY))
-island.addLine(to: CGPoint(x: neckRight - topRadius, y: topY))
-island.addQuadCurve(
-    to: CGPoint(x: neckRight, y: topY + topRadius),
-    control: CGPoint(x: neckRight, y: topY)
-)
-island.addCurve(
-    to: CGPoint(x: shoulderRight, y: flareY),
-    control1: CGPoint(x: neckRight, y: topY + 150),
-    control2: CGPoint(x: shoulderRight, y: flareY - 90)
-)
-island.addLine(to: CGPoint(x: shoulderRight, y: bottomY - bottomRadius))
-island.addQuadCurve(
-    to: CGPoint(x: shoulderRight - bottomRadius, y: bottomY),
-    control: CGPoint(x: shoulderRight, y: bottomY)
-)
-island.addLine(to: CGPoint(x: shoulderLeft + bottomRadius, y: bottomY))
-island.addQuadCurve(
-    to: CGPoint(x: shoulderLeft, y: bottomY - bottomRadius),
-    control: CGPoint(x: shoulderLeft, y: bottomY)
-)
-island.addLine(to: CGPoint(x: shoulderLeft, y: flareY))
-island.addCurve(
-    to: CGPoint(x: neckLeft, y: topY + topRadius),
-    control1: CGPoint(x: shoulderLeft, y: flareY - 90),
-    control2: CGPoint(x: neckLeft, y: topY + 150)
-)
-island.addQuadCurve(
-    to: CGPoint(x: neckLeft + topRadius, y: topY),
-    control: CGPoint(x: neckLeft, y: topY)
-)
-island.closeSubpath()
-
-// Island fill with a subtle vertical gradient.
-context.saveGState()
-context.addPath(island)
-context.clip()
-let islandColors = [
-    CGColor(red: 0.055, green: 0.065, blue: 0.080, alpha: 1),
-    CGColor(red: 0.008, green: 0.008, blue: 0.014, alpha: 1)
-] as CFArray
-if let islandGradient = CGGradient(colorsSpace: colorSpace, colors: islandColors, locations: [0, 1]) {
-    context.drawLinearGradient(
-        islandGradient,
-        start: CGPoint(x: 512, y: 824),
-        end: CGPoint(x: 512, y: 206),
-        options: []
-    )
+func rounded(_ rect: CGRect, _ radius: CGFloat) -> CGPath {
+    CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
 }
-context.restoreGState()
 
-// Specular inner stroke.
-context.saveGState()
-context.addPath(island)
-context.setLineWidth(3)
-context.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.20))
-context.strokePath()
-context.restoreGState()
+func notchTab(_ rect: CGRect, radius: CGFloat) -> CGPath {
+    let path = CGMutablePath()
+    path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+    path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+    path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - radius))
+    path.addQuadCurve(
+        to: CGPoint(x: rect.maxX - radius, y: rect.maxY),
+        control: CGPoint(x: rect.maxX, y: rect.maxY)
+    )
+    path.addLine(to: CGPoint(x: rect.minX + radius, y: rect.maxY))
+    path.addQuadCurve(
+        to: CGPoint(x: rect.minX, y: rect.maxY - radius),
+        control: CGPoint(x: rect.minX, y: rect.maxY)
+    )
+    path.closeSubpath()
+    return path
+}
 
-// Metric bars: CPU, GPU, memory.
-let bars: [(x: CGFloat, height: CGFloat, color: CGColor)] = [
-    (314, 118, CGColor(red: 0.40, green: 0.94, blue: 0.76, alpha: 1)),
-    (472, 182, CGColor(red: 0.57, green: 0.66, blue: 1.0, alpha: 1)),
-    (630, 146, CGColor(red: 1.0, green: 0.76, blue: 0.52, alpha: 1))
-]
-for bar in bars {
-    let barRect = CGRect(x: bar.x, y: 690 - bar.height, width: 58, height: bar.height)
-    let barPath = CGPath(roundedRect: barRect, cornerWidth: 29, cornerHeight: 29, transform: nil)
+func fill(_ path: CGPath, _ color: CGColor) {
     context.saveGState()
-    context.setShadow(offset: .zero, blur: 30, color: bar.color.copy(alpha: 0.55))
-    context.addPath(barPath)
-    context.setFillColor(bar.color)
+    context.addPath(path)
+    context.setFillColor(color)
     context.fillPath()
     context.restoreGState()
 }
 
-// Waveform at the bottom of the island.
-let waveHeights: [CGFloat] = [26, 48, 34, 64, 38, 56, 24]
-let waveStartX: CGFloat = 352
-let waveGap: CGFloat = 30
-for (index, height) in waveHeights.enumerated() {
-    let x = waveStartX + CGFloat(index) * waveGap
-    let bar = CGRect(x: x, y: 780 - height, width: 13, height: height)
-    let path = CGPath(roundedRect: bar, cornerWidth: 6.5, cornerHeight: 6.5, transform: nil)
+func gradientStroke(_ path: CGPath, width: CGFloat, colors: [CGColor]) {
+    context.saveGState()
     context.addPath(path)
-    context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: index == 3 ? 0.82 : 0.42))
-    context.fillPath()
+    context.setLineWidth(width)
+    context.replacePathWithStrokedPath()
+    context.clip()
+    context.drawLinearGradient(
+        gradient(colors, [0, 1]),
+        start: CGPoint(x: 256, y: 0),
+        end: CGPoint(x: 768, y: 0),
+        options: []
+    )
+    context.restoreGState()
 }
 
+func drawBars(rect: CGRect, heights: [CGFloat]) {
+    let colors: [UInt32] = [0x35E0B1, 0x54D8C6, 0x8E90FF, 0xAEA4FF, 0xFFB46A]
+    let width: CGFloat = 34
+    let gap: CGFloat = 22
+    let total = CGFloat(colors.count) * width + CGFloat(colors.count - 1) * gap
+    var x = rect.midX - total / 2
+
+    for index in colors.indices {
+        let height = heights[index]
+        let bar = CGRect(x: x, y: rect.midY - height / 2, width: width, height: height)
+        context.saveGState()
+        context.setShadow(offset: .zero, blur: 18, color: color(colors[index], 0.20))
+        fill(rounded(bar, width / 2), color(colors[index]))
+        context.restoreGState()
+        x += width + gap
+    }
+}
+
+// Icon silhouette: a 824 pt rounded square centered in the 1024 pt canvas.
+let outer = rounded(CGRect(x: 100, y: 100, width: 824, height: 824), 185)
+
+// A soft ambient shadow keeps the light icon from disappearing on a white
+// Finder background without adding a hard border.
+context.saveGState()
+context.setShadow(
+    offset: CGSize(width: 0, height: 12),
+    blur: 34,
+    color: color(0x0A1220, 0.22)
+)
+context.addPath(outer)
+context.setFillColor(color(0xFFFFFF))
+context.fillPath()
+context.restoreGState()
+
+context.saveGState()
+context.addPath(outer)
+context.clip()
+
+context.drawLinearGradient(
+    gradient([color(0xF8FAFD), color(0xE7EDF5), color(0xD4DEEA)], [0, 0.55, 1]),
+    start: CGPoint(x: 180, y: 100),
+    end: CGPoint(x: 860, y: 940),
+    options: []
+)
+
+// Cool ambient wash at the top.
+context.setBlendMode(.screen)
+context.drawRadialGradient(
+    gradient([color(0xBDEBFF, 0.50), color(0xBDEBFF, 0.0)], [0, 1]),
+    startCenter: CGPoint(x: 512, y: 250),
+    startRadius: 0,
+    endCenter: CGPoint(x: 512, y: 250),
+    endRadius: 500,
+    options: []
+)
+context.setBlendMode(.normal)
+
+// Soft top sheen.
+context.drawLinearGradient(
+    gradient([color(0xFFFFFF, 0.45), color(0xFFFFFF, 0.0)], [0, 1]),
+    start: CGPoint(x: 512, y: 100),
+    end: CGPoint(x: 512, y: 470),
+    options: []
+)
+context.restoreGState()
+
 // Outer rim.
-context.resetClip()
-let rim = CGPath(roundedRect: rect.insetBy(dx: 6, dy: 6), cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
-context.addPath(rim)
-context.setLineWidth(4)
-context.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.16))
+context.saveGState()
+context.addPath(outer)
+context.setLineWidth(2.5)
+context.setStrokeColor(color(0xFFFFFF, 0.85))
 context.strokePath()
+context.restoreGState()
+
+// Foreground is clipped to the icon silhouette so the notch tab's shadow
+// stays inside the icon instead of bleeding into the transparent margin.
+context.saveGState()
+context.addPath(outer)
+context.clip()
+
+let tab = CGRect(x: 256, y: 100, width: 512, height: 286)
+let tabPath = notchTab(tab, radius: 92)
+context.saveGState()
+context.setShadow(offset: CGSize(width: 0, height: 18), blur: 48, color: color(0x000000, 0.24))
+fill(tabPath, color(0x05070B))
+context.restoreGState()
+gradientStroke(
+    tabPath,
+    width: 3.5,
+    colors: [color(0x35E0B1, 0.95), color(0x8E90FF, 0.90)]
+)
+
+// Inner seam highlight, matching the panel's flush top edge.
+context.saveGState()
+context.setLineWidth(2)
+context.setStrokeColor(color(0xFFFFFF, 0.16))
+context.move(to: CGPoint(x: tab.minX + 30, y: tab.minY + 2))
+context.addLine(to: CGPoint(x: tab.maxX - 30, y: tab.minY + 2))
+context.strokePath()
+context.restoreGState()
+
+drawBars(
+    rect: CGRect(x: 320, y: 170, width: 384, height: 150),
+    heights: [58, 98, 138, 82, 52]
+)
+
+// CPU, GPU, and memory readouts.
+let metrics: [(x: CGFloat, hex: UInt32)] = [
+    (408, 0x35E0B1),
+    (512, 0x8E90FF),
+    (616, 0xFFB46A),
+]
+for metric in metrics {
+    let pill = CGRect(x: metric.x - 21, y: 508, width: 42, height: 136)
+    context.saveGState()
+    context.setShadow(offset: CGSize(width: 0, height: 8), blur: 20, color: color(metric.hex, 0.22))
+    fill(rounded(pill, 21), color(metric.hex, 0.96))
+    context.restoreGState()
+}
+
+context.restoreGState()
 
 guard let image = context.makeImage() else { fatalError("Unable to render image") }
-let bitmap = NSBitmapImageRep(cgImage: image)
-guard let png = bitmap.representation(using: .png, properties: [:]) else { fatalError("Unable to encode PNG") }
+let rendered = NSBitmapImageRep(cgImage: image)
+guard let png = rendered.representation(using: .png, properties: [:]) else {
+    fatalError("Unable to encode PNG")
+}
+
 let output = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
     .appendingPathComponent("PrettyNotch/Resources/Assets.xcassets/AppIcon.appiconset/icon_1024.png")
 try png.write(to: output)

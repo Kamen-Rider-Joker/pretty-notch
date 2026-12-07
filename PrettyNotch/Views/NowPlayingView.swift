@@ -53,7 +53,7 @@ struct NowPlayingView: View {
                             .truncationMode(.tail)
 
                         if let lyrics = model.lyrics, !lyrics.lines.isEmpty {
-                            TimelineView(.periodic(from: .now, by: 0.35)) { timeline in
+                            TimelineView(.periodic(from: .now, by: 0.5)) { timeline in
                                 let line = lyrics.line(at: track.elapsed(at: timeline.date))
                                 Text(line?.text ?? " ")
                                     .font(.system(size: 10.5, weight: .medium))

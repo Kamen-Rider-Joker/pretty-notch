@@ -66,6 +66,9 @@ final class NowPlayingService: NSObject {
 
     private var pollTimer: Timer?
     private var pendingRefresh: DispatchWorkItem?
+    private var adapterStream: MediaRemoteStream?
+    private var lastAdapterEventAt = Date.distantPast
+    private var nextAdapterFailureRefreshAt = Date.distantPast
     private var isRunning = false
     private var currentTrack: NowPlayingTrack?
     private let artworkCache = NSCache<NSString, NSImage>()
@@ -131,16 +134,19 @@ final class NowPlayingService: NSObject {
             )
         }
 
+        startAdapterStream()
+        // One bootstrap read covers a helper that takes a moment to connect;
+        // after that the stream pushes changes without spawning a process.
         scheduleRefresh(after: 0.05)
 
-        // Four seconds keeps the small artwork and waveform current without
-        // turning a menu bar utility into a battery drain.
-        let timer = Timer(timeInterval: 4, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.refreshNow()
+        // The stream is event-driven, so this timer is only a watchdog for a
+        // helper that dies or silently stops delivering updates.
+        let timer = Timer(timeInterval: 20, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.watchdogRefresh()
             }
         }
-        timer.tolerance = 1.0
+        timer.tolerance = 5.0
         RunLoop.main.add(timer, forMode: .common)
         pollTimer = timer
     }
@@ -152,6 +158,10 @@ final class NowPlayingService: NSObject {
         pollTimer = nil
         pendingRefresh?.cancel()
         pendingRefresh = nil
+        adapterStream?.stop()
+        adapterStream = nil
+        lastAdapterEventAt = .distantPast
+        nextAdapterFailureRefreshAt = .distantPast
         NotificationCenter.default.removeObserver(self)
         unregisterForNotifications?()
         artworkCache.removeAllObjects()
@@ -316,6 +326,44 @@ final class NowPlayingService: NSObject {
         requestAdapterNowPlaying()
     }
 
+    private func watchdogRefresh() {
+        // A healthy stream resets this on every delivered snapshot. If nothing
+        // has arrived for a full interval, fall back to one lightweight read so
+        // a stuck helper cannot leave the card stale forever.
+        guard Date().timeIntervalSince(lastAdapterEventAt) > 18 else { return }
+        requestAdapterNowPlaying()
+    }
+
+    private func startAdapterStream() {
+        let stream = MediaRemoteStream(
+            onSnapshot: { [weak self] snapshot in
+                Task { @MainActor [weak self] in
+                    guard let self, self.isRunning else { return }
+                    self.lastAdapterEventAt = Date()
+                    self.applyAdapterResult(snapshot)
+                }
+            },
+            onFailure: { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self, self.isRunning else { return }
+                    self.adapterStreamDidFail()
+                }
+            }
+        )
+        adapterStream = stream
+        stream.start()
+    }
+
+    private func adapterStreamDidFail() {
+        lastAdapterEventAt = .distantPast
+
+        // Do not turn a crash loop into a process-spawn loop. The stream
+        // restarts on its own after 1.5 s; this only seeds the fallback once.
+        guard Date() >= nextAdapterFailureRefreshAt else { return }
+        nextAdapterFailureRefreshAt = Date().addingTimeInterval(5)
+        scheduleRefresh(after: 0.5)
+    }
+
     /// The bundled adapter is the primary source on macOS 15.4+, where direct
     /// MediaRemote access is blocked for third-party apps. If it returns nothing,
     /// fall back to the direct/Apple Events/Accessibility paths.
@@ -325,14 +373,16 @@ final class NowPlayingService: NSObject {
 
         adapterQueue.async { [weak self] in
             let snapshot = MediaRemoteAdapter.fetch()
-            Task { @MainActor in
-                self?.applyAdapterResult(snapshot)
+            Task { @MainActor [weak self] in
+                guard let self, self.isRunning else { return }
+                self.applyAdapterResult(snapshot)
             }
         }
     }
 
     private func applyAdapterResult(_ snapshot: MediaRemoteAdapter.Snapshot?) {
         adapterInFlight = false
+        lastAdapterEventAt = Date()
 
         guard let snapshot else {
             usingAdapterTrack = false

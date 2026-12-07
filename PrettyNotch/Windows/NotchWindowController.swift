@@ -72,12 +72,12 @@ final class NotchWindowController: NSObject {
         panel.setFrame(layout.frame(forWindowSize: currentWindowSize), display: false)
         panel.orderFrontRegardless()
 
-        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
-            Task { @MainActor in
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
                 self?.pollPointer()
             }
         }
-        timer.tolerance = 0.01
+        timer.tolerance = 0.02
         RunLoop.main.add(timer, forMode: .common)
         interactionTimer = timer
     }
@@ -360,7 +360,7 @@ final class NotchWindowController: NSObject {
 
         lastAnimationTick = CACurrentMediaTime()
         let timer = Timer(timeInterval: 1.0 / 120.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in
+            MainActor.assumeIsolated {
                 self?.stepFrameAnimation()
             }
         }

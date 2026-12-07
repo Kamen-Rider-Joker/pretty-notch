@@ -20,7 +20,7 @@ enum MediaRemoteAdapter {
         let timestamp: Date
     }
 
-    private struct Paths: Sendable {
+    struct Paths: Sendable {
         let script: URL
         let framework: URL
     }
@@ -51,6 +51,10 @@ enum MediaRemoteAdapter {
     }
 
     // MARK: - Process
+
+    static func prepareForStream() -> Paths? {
+        prepare()
+    }
 
     private static func prepare() -> Paths? {
         lock.lock()
@@ -136,6 +140,10 @@ enum MediaRemoteAdapter {
     }
 
     // MARK: - Payload
+
+    static func snapshot(from info: [String: Any]) -> Snapshot? {
+        parse(info)
+    }
 
     private static func parse(_ info: [String: Any]) -> Snapshot? {
         let title = string(info["title"]).trimmingCharacters(in: .whitespacesAndNewlines)

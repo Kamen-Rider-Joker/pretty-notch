@@ -24,22 +24,19 @@ final class MenuBarSpaceMonitor {
     private var timer: Timer?
     private var activationObserver: NSObjectProtocol?
     private var enabled = true
+    private var isStarted = false
     private var isQuerying = false
     private var lastCrowded = false
     private var lastTrusted: Bool?
 
     func start() {
-        guard timer == nil else { return }
-        tick()
+        guard !isStarted else { return }
+        isStarted = true
 
-        let timer = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.tick()
-            }
+        if enabled {
+            tick()
+            startTimer()
         }
-        timer.tolerance = 0.4
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
 
         activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
@@ -48,14 +45,15 @@ final class MenuBarSpaceMonitor {
         ) { [weak self] _ in
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 180_000_000)
-                self?.tick()
+                guard let self, self.isStarted, self.enabled else { return }
+                self.tick()
             }
         }
     }
 
     func stop() {
-        timer?.invalidate()
-        timer = nil
+        isStarted = false
+        stopTimer()
         if let activationObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(activationObserver)
             self.activationObserver = nil
@@ -65,11 +63,32 @@ final class MenuBarSpaceMonitor {
     func setEnabled(_ isEnabled: Bool) {
         guard enabled != isEnabled else { return }
         enabled = isEnabled
+        guard isStarted else { return }
+
         if isEnabled {
             tick()
+            startTimer()
         } else {
+            stopTimer()
             publish(false)
         }
+    }
+
+    private func startTimer() {
+        guard timer == nil else { return }
+        let timer = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.tick()
+            }
+        }
+        timer.tolerance = 0.4
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    private func stopTimer() {
+        timer?.invalidate()
+        timer = nil
     }
 
     func requestAccessibility() {
@@ -113,6 +132,7 @@ final class MenuBarSpaceMonitor {
             Task { @MainActor in
                 guard let self else { return }
                 self.isQuerying = false
+                guard self.enabled else { return }
                 self.publish(crowded)
             }
         }
@@ -172,6 +192,9 @@ final class MenuBarSpaceMonitor {
 
     nonisolated private static func appMenuRightEdge(screenFrame: CGRect, menuBarY: CGFloat) -> CGFloat? {
         let systemWide = AXUIElementCreateSystemWide()
+        // A misbehaving app must not hold the utility queue for seconds. The
+        // query is an optimization; a timeout simply reports "not crowded".
+        _ = AXUIElementSetMessagingTimeout(systemWide, 0.5)
         let probeOffsets: [CGFloat] = [40, 80, 140, 220]
 
         for offset in probeOffsets {
@@ -222,6 +245,7 @@ final class MenuBarSpaceMonitor {
 
         for pid in pids {
             let app = AXUIElementCreateApplication(pid)
+            _ = AXUIElementSetMessagingTimeout(app, 0.5)
             guard let windows = copyValue(app, kAXWindowsAttribute as CFString) as? [AXUIElement] else {
                 continue
             }
