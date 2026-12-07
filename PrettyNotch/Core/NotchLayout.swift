@@ -13,7 +13,7 @@ struct NotchLayout: Equatable {
     /// Bottom-corner radius of the compact bar. The hardware notch uses a small
     /// radius rather than a full capsule; matching it keeps the black bar from
     /// looking rounder than the cutout.
-    static let collapsedCornerRadius: CGFloat = 8
+    static let collapsedCornerRadius: CGFloat = 14
 
     /// Concave shoulder radius where the island blends into the screen's top edge.
     /// The window is wider than the content by this amount on each side so the
