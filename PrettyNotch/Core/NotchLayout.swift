@@ -10,6 +10,11 @@ struct NotchLayout: Equatable {
     static let maximumExpandedWidth: CGFloat = 660
     static let expandedHeight: CGFloat = 396
 
+    /// Concave shoulder radius where the island blends into the screen's top edge.
+    /// The window is wider than the content by this amount on each side so the
+    /// visible surface can flare smoothly instead of ending in a hard 90° corner.
+    static let topSeamRadius: CGFloat = 18
+
     let screenFrame: CGRect
     let notchWidth: CGFloat
     let notchHeight: CGFloat
@@ -32,11 +37,14 @@ struct NotchLayout: Equatable {
     }
 
     var expandedWindowSize: CGSize {
-        expandedVisibleSize
+        CGSize(
+            width: expandedVisibleSize.width + Self.topSeamRadius * 2,
+            height: expandedVisibleSize.height
+        )
     }
 
-    /// Interaction area while collapsed. The pill already spans the physical notch,
-    /// so a small padding is all that is needed to keep hover stable at its edges.
+    /// Interaction area while collapsed. The compact tab already spans the
+    /// physical notch, so a small padding keeps hover stable at its edges.
     var collapsedHotZone: CGRect {
         visibleScreenRect(expanded: false).insetBy(dx: -10, dy: -8)
     }
@@ -47,7 +55,7 @@ struct NotchLayout: Equatable {
     }
 
     func visibleScreenRect(expanded: Bool) -> CGRect {
-        let size = expanded ? expandedVisibleSize : collapsedVisibleSize
+        let size = expanded ? expandedWindowSize : collapsedWindowSize
         return CGRect(
             x: screenFrame.midX - size.width / 2,
             y: screenFrame.maxY - size.height,

@@ -17,10 +17,12 @@ struct NotchRootView: View {
             let layout = model.layout
             let visibleHeight = max(0, proxy.size.height)
             let radius = min(30, visibleHeight / 2)
+            let shoulder = seamRadius(for: proxy.size.width, layout: layout)
             let shape = NotchIslandShape(
                 horizontalInset: 0,
                 bottomInset: 0,
-                cornerRadius: radius
+                cornerRadius: radius,
+                topSeamRadius: shoulder
             )
 
             ZStack(alignment: .top) {
@@ -42,7 +44,7 @@ struct NotchRootView: View {
 
     private func content(proxy: GeometryProxy, layout: NotchLayout, shape: NotchIslandShape) -> some View {
         let barHeight = max(layout.notchHeight, 34)
-        let barWidth = max(0, proxy.size.width)
+        let barWidth = max(0, proxy.size.width - seamRadius(for: proxy.size.width, layout: layout) * 2)
 
         return ZStack(alignment: .top) {
             NeckStatusBar(model: model, width: barWidth)
@@ -67,5 +69,16 @@ struct NotchRootView: View {
         }
         .mask(shape.fill(Color.white))
         .animation(contentAnimation, value: model.isExpanded)
+    }
+
+    /// The shoulder grows only while the panel expands, so the compact notch pill
+    /// keeps its clean square-edged tab while the full panel gets a soft seam.
+    private func seamRadius(for windowWidth: CGFloat, layout: NotchLayout) -> CGFloat {
+        let collapsedWidth = layout.collapsedWindowSize.width
+        let expandedWidth = layout.expandedWindowSize.width
+        guard expandedWidth > collapsedWidth else { return 0 }
+
+        let progress = (windowWidth - collapsedWidth) / (expandedWidth - collapsedWidth)
+        return NotchLayout.topSeamRadius * min(max(progress, 0), 1)
     }
 }

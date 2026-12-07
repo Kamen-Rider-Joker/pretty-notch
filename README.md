@@ -4,7 +4,7 @@
 
 ![Pretty Notch 展开预览](Screenshots/preview.png)
 
-> 上图为运行窗口截图与桌面背景的合成预览；原始窗口渲染见 [Screenshots/expanded.png](Screenshots/expanded.png)。
+> 上图为运行窗口截图与桌面背景的合成预览；原始窗口渲染见 [Screenshots/expanded.png](Screenshots/expanded.png)，顶部肩部细节见 [Screenshots/seam-detail.png](Screenshots/seam-detail.png)。
 
 ![设置窗口](Screenshots/settings.png)
 
@@ -93,7 +93,7 @@ Scripts/          # App Icon 生成脚本
 
 ## 设计说明
 
-- 岛屿是一条与屏幕顶端贴合的连续 `Shape`：顶部两角为直角并直接接入屏幕边缘，仅底部两角圆角；收起时是 38 pt 高的状态条，展开时连续放大为 660 × 396 的面板；物理刘海作为中心缺口与黑色表面自然融合。
+- 岛屿是一条与屏幕顶端贴合的连续 `Shape`：收起时是 38 pt 高的窄条，展开为 660 × 396 的面板；展开时顶部两角通过 18 pt 的凹形肩部圆滑接入屏幕边缘，底部两角为圆角；物理刘海作为中心缺口与黑色表面自然融合。
 - 外层面板使用严格的 `#000000` 纯黑填充，与硬件刘海一致，不做渐变或环境色叠加。
 - 面板不使用窗口投影，也没有透明留白，鼠标命中区域与可见岛屿完全一致。
 - 面板是 `NSPanel` + `.nonactivatingPanel`，悬浮在菜单栏之上，不抢当前应用焦点。托管视图重写了 `acceptsFirstMouse`，所以第一次点击播放按钮就有效，而不是先激活窗口。
