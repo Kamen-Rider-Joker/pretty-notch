@@ -28,9 +28,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         #endif
 
-        // Refresh the icon from the bundle instead of relying on the system's
-        // per-bundle icon cache, which can keep a previous release's artwork.
-        NSApp.applicationIconImage = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
+        // Load the compiled icon directly. NSWorkspace can keep serving a
+        // Launch Services-cached icon for the bundle after the artwork changes.
+        if let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+            let icon = NSImage(contentsOf: iconURL)
+        {
+            NSApp.applicationIconImage = icon
+        } else {
+            NSApp.applicationIconImage = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
+        }
 
         model = AppModel()
         systemMonitor = SystemMonitor()
