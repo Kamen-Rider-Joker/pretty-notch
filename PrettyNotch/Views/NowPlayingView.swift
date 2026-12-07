@@ -50,6 +50,19 @@ struct NowPlayingView: View {
                             .foregroundStyle(Theme.secondaryText)
                             .lineLimit(1)
                             .truncationMode(.tail)
+
+                        if let lyrics = model.lyrics, !lyrics.lines.isEmpty {
+                            TimelineView(.periodic(from: .now, by: 0.35)) { timeline in
+                                let line = lyrics.line(at: track.elapsed(at: timeline.date))
+                                Text(line?.text ?? " ")
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(accent.opacity(0.92))
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                    .frame(height: 13, alignment: .leading)
+                            }
+                            .padding(.top, 2)
+                        }
                     }
 
                     Spacer(minLength: 4)

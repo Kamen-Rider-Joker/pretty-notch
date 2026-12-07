@@ -73,6 +73,14 @@ final class AppModel: ObservableObject {
         }
     }
 
+    @Published var showLyrics: Bool {
+        didSet {
+            guard oldValue != showLyrics else { return }
+            defaults.set(showLyrics, forKey: Keys.showLyrics)
+            onLyricsPreferenceChanged?()
+        }
+    }
+
     // MARK: - Observable state
 
     @Published private(set) var metrics: SystemMetrics
@@ -80,6 +88,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var gpuHistory: [Double] = []
     @Published private(set) var memoryHistory: [Double] = []
     @Published private(set) var track: NowPlayingTrack?
+    @Published private(set) var lyrics: SyncedLyrics?
     @Published private(set) var musicAvailable = true
     @Published private(set) var musicPermissionDenied = false
     @Published private(set) var accessibilityGranted = AXIsProcessTrusted()
@@ -104,6 +113,7 @@ final class AppModel: ObservableObject {
     var onMenuBarAwarenessChanged: (() -> Void)?
     var onRequestAccessibility: (() -> Void)?
     var onOpenAccessibilitySettings: (() -> Void)?
+    var onLyricsPreferenceChanged: (() -> Void)?
 
     // MARK: - Private
 
@@ -115,6 +125,7 @@ final class AppModel: ObservableObject {
         static let hoverToExpand = "hoverToExpand"
         static let refreshRate = "refreshRate"
         static let hideWhenMenuBarCrowded = "hideWhenMenuBarCrowded"
+        static let showLyrics = "showLyrics"
     }
 
     init() {
@@ -123,6 +134,7 @@ final class AppModel: ObservableObject {
         hoverToExpand = defaults.object(forKey: Keys.hoverToExpand) as? Bool ?? true
         refreshRate = RefreshRate(rawValue: defaults.integer(forKey: Keys.refreshRate)) ?? .balanced
         hideWhenMenuBarCrowded = defaults.object(forKey: Keys.hideWhenMenuBarCrowded) as? Bool ?? true
+        showLyrics = defaults.object(forKey: Keys.showLyrics) as? Bool ?? true
         layout = NotchLayout.current()
         metrics = SystemMetrics.placeholder(memoryTotalBytes: hardware.memoryBytes)
         reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -155,6 +167,10 @@ final class AppModel: ObservableObject {
 
     func updateNowPlaying(_ track: NowPlayingTrack?) {
         self.track = track
+    }
+
+    func updateLyrics(_ lyrics: SyncedLyrics?) {
+        self.lyrics = lyrics
     }
 
     func updateMusicAvailability(_ isAvailable: Bool) {

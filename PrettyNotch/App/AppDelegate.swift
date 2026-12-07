@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var systemMonitor: SystemMonitor!
     private var menuBarSpaceMonitor: MenuBarSpaceMonitor!
     private var nowPlayingService: NowPlayingService!
+    private var lyricsService: LyricsService!
     private var notchController: NotchWindowController!
     private var menuBarController: MenuBarController!
     private var settingsWindowController: SettingsWindowController?
@@ -30,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         systemMonitor = SystemMonitor()
         menuBarSpaceMonitor = MenuBarSpaceMonitor()
         nowPlayingService = NowPlayingService()
+        lyricsService = LyricsService()
 
         configureActions()
 
@@ -44,6 +46,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         nowPlayingService.onTrackChanged = { [weak self] track in
             self?.model.updateNowPlaying(track)
+        }
+        lyricsService.onLyricsChanged = { [weak self] trackID, lyrics in
+            guard let self, self.model.track?.id == trackID else { return }
+            self.model.updateLyrics(lyrics)
         }
         nowPlayingService.onAvailabilityChanged = { [weak self] isAvailable in
             self?.model.updateMusicAvailability(isAvailable)
@@ -62,6 +68,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .dropFirst()
             .sink { [weak self] rate in
                 self?.systemMonitor.setInterval(rate.seconds)
+            }
+            .store(in: &cancellables)
+
+        model.$track
+            .removeDuplicates { $0?.id == $1?.id }
+            .sink { [weak self] track in
+                self?.refreshLyrics(for: track)
             }
             .store(in: &cancellables)
 
@@ -129,6 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         systemMonitor?.stop()
         menuBarSpaceMonitor?.stop()
+        lyricsService?.cancel()
         nowPlayingService?.stop()
         notchController?.stop()
         cancellables.removeAll()
@@ -173,6 +187,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.onOpenAccessibilitySettings = { [weak self] in
             self?.openAccessibilitySettings()
         }
+        model.onLyricsPreferenceChanged = { [weak self] in
+            guard let self else { return }
+            self.refreshLyrics(for: self.model.track)
+        }
     }
 
     private func configureMenuBarActions() {
@@ -215,6 +233,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         settingsWindowController?.showWindow(nil)
         settingsWindowController?.window?.makeKeyAndOrderFront(nil)
+    }
+
+    private func refreshLyrics(for track: NowPlayingTrack?) {
+        guard model.showLyrics, let track else {
+            lyricsService.cancel()
+            model.updateLyrics(nil)
+            return
+        }
+
+        model.updateLyrics(nil)
+        lyricsService.load(for: track)
     }
 
     private func openAccessibilitySettings() {

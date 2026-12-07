@@ -25,6 +25,7 @@ struct SettingsView: View {
                     VStack(spacing: 16) {
                         iconSection
                         aboutSection
+                        lyricsSection
                     }
                     .frame(width: 360, alignment: .top)
                 }
@@ -131,33 +132,48 @@ struct SettingsView: View {
             title: "音乐",
             subtitle: "通过内置适配器读取；失败时回退到播放器自动化。"
         ) {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(model.musicPermissionDenied ? Theme.peach : Theme.mint)
-                            .frame(width: 5, height: 5)
-                        Text(model.musicPermissionDenied ? "自动化权限未授予" : "自动读取系统 Now Playing")
-                            .font(.system(size: 13, weight: .medium))
+            VStack(spacing: 12) {
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(model.musicPermissionDenied ? Theme.peach : Theme.mint)
+                                .frame(width: 5, height: 5)
+                            Text(model.musicPermissionDenied ? "自动化权限未授予" : "自动读取系统 Now Playing")
+                                .font(.system(size: 13, weight: .medium))
+                        }
+                        Text(
+                            model.musicPermissionDenied
+                                ? "前往 系统设置 › 隐私与安全性 › 自动化，允许 Pretty Notch 控制播放器。"
+                                : "优先使用内置 MediaRemoteAdapter；适配器不可用时回退到 Music / Spotify / QuickTime 自动化。"
+                        )
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     }
-                    Text(
-                        model.musicPermissionDenied
-                            ? "前往 系统设置 › 隐私与安全性 › 自动化，允许 Pretty Notch 控制播放器。"
-                            : "优先使用内置 MediaRemoteAdapter；适配器不可用时回退到 Music / Spotify / QuickTime 自动化。"
-                    )
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
 
-                Spacer(minLength: 10)
+                    Spacer(minLength: 10)
 
-                Button("重新请求") {
-                    model.onRetryMusicAccess?()
+                    Button("重新请求") {
+                        model.onRetryMusicAccess?()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
             }
+        }
+    }
+
+    private var lyricsSection: some View {
+        settingsSection(
+            title: "歌词",
+            subtitle: "按歌名/歌手在线匹配同步歌词。"
+        ) {
+            toggleRow(
+                title: "显示歌词",
+                detail: "仅发送歌名和歌手到在线歌词服务。",
+                isOn: $model.showLyrics
+            )
         }
     }
 
@@ -229,7 +245,7 @@ struct SettingsView: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Theme.mint)
 
-                    Text("原生 SwiftUI · 无数据上报 · 音乐来自系统 Now Playing 或播放器自动化")
+                    Text("原生 SwiftUI · 无统计上报 · 歌词按需在线匹配")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
