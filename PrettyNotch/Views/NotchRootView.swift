@@ -15,10 +15,9 @@ struct NotchRootView: View {
     var body: some View {
         GeometryReader { proxy in
             let layout = model.layout
-            let visibleHeight = max(0, proxy.size.height - NotchLayout.topInset)
+            let visibleHeight = max(0, proxy.size.height)
             let radius = min(30, visibleHeight / 2)
             let shape = NotchIslandShape(
-                topInset: NotchLayout.topInset,
                 horizontalInset: 0,
                 bottomInset: 0,
                 cornerRadius: radius
@@ -50,7 +49,7 @@ struct NotchRootView: View {
                 .frame(width: barWidth, height: barHeight)
                 .position(
                     x: proxy.size.width / 2,
-                    y: NotchLayout.topInset + barHeight / 2
+                    y: barHeight / 2
                 )
 
             if model.isExpanded {
@@ -61,7 +60,7 @@ struct NotchRootView: View {
                     )
                     .position(
                         x: proxy.size.width / 2,
-                        y: NotchLayout.topInset + layout.expandedVisibleSize.height / 2
+                        y: layout.expandedVisibleSize.height / 2
                     )
                     .transition(.opacity.combined(with: .offset(y: -8)))
             }

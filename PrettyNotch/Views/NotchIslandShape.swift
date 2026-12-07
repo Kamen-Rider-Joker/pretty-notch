@@ -1,12 +1,12 @@
 import SwiftUI
 
-/// A clean, floating island silhouette.
+/// A notch-attached island silhouette.
 ///
-/// It is intentionally a continuous rounded rectangle rather than a funnel-shaped
-/// neck: the physical camera housing supplies the top-notch silhouette, while the
-/// software surface stays simple and predictable.
+/// The top edge is deliberately square and flush with the screen's top edge so the
+/// black surface merges with the camera housing instead of floating below it. Only
+/// the bottom corners are rounded, matching the way the hardware notch opens into
+/// the menu bar.
 struct NotchIslandShape: Shape {
-    let topInset: CGFloat
     let horizontalInset: CGFloat
     let bottomInset: CGFloat
     let cornerRadius: CGFloat
@@ -14,13 +14,18 @@ struct NotchIslandShape: Shape {
     func path(in rect: CGRect) -> Path {
         let island = CGRect(
             x: rect.minX + horizontalInset,
-            y: rect.minY + topInset,
+            y: rect.minY,
             width: max(0, rect.width - horizontalInset * 2),
-            height: max(0, rect.height - topInset - bottomInset)
+            height: max(0, rect.height - bottomInset)
         )
         guard island.width > 0, island.height > 0 else { return Path() }
 
-        return RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .path(in: island)
+        return UnevenRoundedRectangle(
+            topLeadingRadius: 0,
+            bottomLeadingRadius: cornerRadius,
+            bottomTrailingRadius: cornerRadius,
+            topTrailingRadius: 0,
+            style: .continuous
+        ).path(in: island)
     }
 }

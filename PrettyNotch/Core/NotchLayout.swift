@@ -2,11 +2,11 @@ import AppKit
 
 /// Geometry for the notch overlay in global screen coordinates.
 ///
-/// The visible island floats four points below the screen's top edge. Keeping the
-/// window exactly the size of the island means there is no shadow margin and no
-/// invisible click-catching frame around the rounded surface.
+/// The visible island hangs directly from the screen's top edge so its black
+/// surface merges with the camera housing. Keeping the window exactly the size of
+/// the island means there is no shadow margin and no invisible click-catching
+/// frame around the rounded surface.
 struct NotchLayout: Equatable {
-    static let topInset: CGFloat = 4
     static let maximumExpandedWidth: CGFloat = 660
     static let expandedHeight: CGFloat = 396
 
@@ -28,25 +28,17 @@ struct NotchLayout: Equatable {
     }
 
     var collapsedWindowSize: CGSize {
-        windowSize(forVisible: collapsedVisibleSize)
+        collapsedVisibleSize
     }
 
     var expandedWindowSize: CGSize {
-        windowSize(forVisible: expandedVisibleSize)
+        expandedVisibleSize
     }
 
-    /// Interaction area while collapsed. Includes the physical notch itself, which
-    /// sits partly above the floating pill.
+    /// Interaction area while collapsed. The pill already spans the physical notch,
+    /// so a small padding is all that is needed to keep hover stable at its edges.
     var collapsedHotZone: CGRect {
-        let visible = visibleScreenRect(expanded: false)
-        let barHeight = max(notchHeight, 34)
-        let notchBand = CGRect(
-            x: visible.minX,
-            y: screenFrame.maxY - Self.topInset - barHeight,
-            width: visible.width,
-            height: Self.topInset + barHeight
-        )
-        return visible.insetBy(dx: -10, dy: -8).union(notchBand)
+        visibleScreenRect(expanded: false).insetBy(dx: -10, dy: -8)
     }
 
     /// Interaction area while expanded. A little padding prevents flicker at the edge.
@@ -58,14 +50,10 @@ struct NotchLayout: Equatable {
         let size = expanded ? expandedVisibleSize : collapsedVisibleSize
         return CGRect(
             x: screenFrame.midX - size.width / 2,
-            y: screenFrame.maxY - Self.topInset - size.height,
+            y: screenFrame.maxY - size.height,
             width: size.width,
             height: size.height
         )
-    }
-
-    func windowSize(forVisible size: CGSize) -> CGSize {
-        CGSize(width: size.width, height: Self.topInset + size.height)
     }
 
     func frame(forWindowSize size: CGSize) -> CGRect {
