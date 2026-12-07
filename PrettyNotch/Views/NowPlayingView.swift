@@ -3,7 +3,8 @@ import SwiftUI
 /// The Dynamic Island-inspired now-playing card.
 ///
 /// It mirrors the system session rather than owning playback state. Artwork tint
-/// drives the glow, while the waveform and progress only animate while expanded.
+/// drives the glow; the waveform stays live in both states, while the progress
+/// timeline is only created while the panel is expanded.
 struct NowPlayingView: View {
     @ObservedObject var model: AppModel
 

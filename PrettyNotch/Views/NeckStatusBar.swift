@@ -2,9 +2,10 @@ import SwiftUI
 
 /// The always-visible strip along the top of the island.
 ///
-/// Left: live CPU load. Right: compact artwork plus a static waveform. The strip
+/// Left: live CPU load. Right: compact artwork plus a live waveform. The strip
 /// remains visible during expansion, so the island feels continuous rather than
-/// swapped out for a different surface.
+/// swapped out for a different surface. The bars are animated by Core Animation,
+/// so the always-visible collapsed state costs no per-frame SwiftUI work.
 struct NeckStatusBar: View {
     @ObservedObject var model: AppModel
     let width: CGFloat
@@ -63,7 +64,7 @@ struct NeckStatusBar: View {
                     isPlaying: model.track?.isPlaying ?? false,
                     color: model.track.map { Color(artworkTint: $0.tint) } ?? Theme.secondaryText,
                     barCount: 4,
-                    animated: false
+                    animated: !model.reduceMotion
                 )
                 .frame(width: 18, height: 12)
             }

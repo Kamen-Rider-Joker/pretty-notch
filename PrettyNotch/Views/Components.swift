@@ -110,10 +110,11 @@ struct Sparkline: View {
 
 /// Expressive waveform bars.
 ///
-/// The expanded card is animated by Core Animation layers rather than a SwiftUI
-/// display-list timer. The render server interpolates five tiny scale transforms,
-/// so the app itself stays idle. Collapsed wings and reduced-motion states render
-/// a single static canvas frame.
+/// Playing bars are animated by Core Animation layers rather than a SwiftUI
+/// display-list timer. The render server interpolates a handful of tiny scale
+/// transforms, so the collapsed neck and the expanded card both stay alive while
+/// the app itself remains idle. Paused and reduced-motion states render a single
+/// static canvas frame.
 struct WaveformView: View {
     let isPlaying: Bool
     let color: Color
