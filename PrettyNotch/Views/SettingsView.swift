@@ -30,7 +30,7 @@ struct SettingsView: View {
                 }
             }
             .padding(22)
-            .frame(width: 840, height: 620, alignment: .top)
+            .frame(width: 840, height: 700, alignment: .top)
         }
         .scrollIndicators(.hidden)
         .background(Color(nsColor: .windowBackgroundColor))
@@ -86,6 +86,42 @@ struct SettingsView: View {
                     detail: "保持面板可见，直到手动收起。",
                     isOn: $model.isPinned
                 )
+
+                Divider()
+
+                toggleRow(
+                    title: "菜单栏拥挤时隐藏",
+                    detail: "空间不足时只保留原生刘海（需辅助功能）。",
+                    isOn: $model.hideWhenMenuBarCrowded
+                )
+
+                if model.hideWhenMenuBarCrowded && !model.accessibilityGranted {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(Theme.peach)
+                            .padding(.top, 1)
+
+                        Text("尚未授予辅助功能权限，此功能暂不生效。")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        Spacer(minLength: 8)
+
+                        Button("去授权") {
+                            model.onRequestAccessibility?()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                        Button("系统设置") {
+                            model.onOpenAccessibilitySettings?()
+                        }
+                        .buttonStyle(.link)
+                        .font(.system(size: 11))
+                    }
+                }
             }
         }
     }
@@ -206,6 +242,7 @@ struct SettingsView: View {
                         model.hoverToExpand = true
                         model.refreshRate = .balanced
                         model.isPinned = false
+                        model.hideWhenMenuBarCrowded = true
                     }
                     .buttonStyle(.link)
                     .font(.system(size: 11))

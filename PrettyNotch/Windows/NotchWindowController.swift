@@ -29,6 +29,7 @@ final class NotchWindowController: NSObject {
     private var outsideSince: Date?
     private var lastCollapsedAt = Date.distantPast
     private var suppressHoverUntilPointerExit = false
+    private var isHiddenForCrowding = false
     private var targetExpanded = false
     private var hasStarted = false
 
@@ -92,6 +93,12 @@ final class NotchWindowController: NSObject {
     func expand() {
         suppressHoverUntilPointerExit = false
         guard !targetExpanded else { return }
+
+        if isHiddenForCrowding {
+            isHiddenForCrowding = false
+            panel.orderFrontRegardless()
+        }
+
         targetExpanded = true
         model.isExpanded = true
         outsideSince = nil
@@ -116,7 +123,31 @@ final class NotchWindowController: NSObject {
         lastCollapsedAt = Date()
         isAnimatingExpansion = false
         targetWindowSize = layout.collapsedWindowSize
+        updateCrowdingVisibility(expanded: false)
         startFrameAnimation()
+    }
+
+    /// Closes the island without animating, used before a settings window appears
+    /// so the panel never sits on top of it.
+    func collapseImmediately() {
+        model.isPinned = false
+        guard targetExpanded || model.isExpanded || currentWindowSize != layout.collapsedWindowSize else {
+            return
+        }
+
+        targetExpanded = false
+        model.isExpanded = false
+        outsideSince = nil
+        lastCollapsedAt = Date()
+        isAnimatingExpansion = false
+        animationTimer?.invalidate()
+        animationTimer = nil
+        velocity = .zero
+        currentWindowSize = layout.collapsedWindowSize
+        targetWindowSize = currentWindowSize
+        applyWindowSize(currentWindowSize)
+        suppressHoverUntilPointerExit = true
+        updateCrowdingVisibility(expanded: false)
     }
 
     // MARK: - Configuration
@@ -151,6 +182,38 @@ final class NotchWindowController: NSObject {
                 self.expand()
             }
             .store(in: &cancellables)
+
+        model.$isMenuBarCrowded
+            .dropFirst()
+            .sink { [weak self] isCrowded in
+                self?.updateCrowdingVisibility(crowded: isCrowded)
+            }
+            .store(in: &cancellables)
+
+        model.$isExpanded
+            .dropFirst()
+            .sink { [weak self] isExpanded in
+                self?.updateCrowdingVisibility(expanded: isExpanded)
+            }
+            .store(in: &cancellables)
+    }
+
+    /// Hides only the compact overlay. Hover tracking stays alive, so moving to the
+    /// native notch can still summon the expanded panel when the menu bar is busy.
+    private func updateCrowdingVisibility(crowded: Bool? = nil, expanded: Bool? = nil) {
+        let isCrowded = crowded ?? model.isMenuBarCrowded
+        let isOpen = targetExpanded || (expanded ?? model.isExpanded)
+        let shouldHide = isCrowded && !isOpen
+
+        if shouldHide {
+            guard !isHiddenForCrowding else { return }
+            isHiddenForCrowding = true
+            panel.orderOut(nil)
+        } else if isHiddenForCrowding {
+            isHiddenForCrowding = false
+            panel.setFrame(layout.frame(forWindowSize: currentWindowSize), display: false)
+            panel.orderFrontRegardless()
+        }
     }
 
     private func observeScreenChanges() {
@@ -174,6 +237,7 @@ final class NotchWindowController: NSObject {
         currentWindowSize = size
         targetWindowSize = size
         panel.setFrame(layout.frame(forWindowSize: size), display: true)
+        updateCrowdingVisibility()
     }
 
     // MARK: - Pointer tracking

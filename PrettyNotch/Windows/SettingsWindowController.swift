@@ -10,14 +10,14 @@ final class SettingsWindowController: NSWindowController {
     init(model: AppModel) {
         let hosting = NSHostingController(rootView: SettingsView(model: model))
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 840, height: 620),
+            contentRect: NSRect(x: 0, y: 0, width: 840, height: 700),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
         )
         window.title = "Pretty Notch 设置"
         window.contentViewController = hosting
-        window.setContentSize(NSSize(width: 840, height: 620))
+        window.setContentSize(NSSize(width: 840, height: 700))
         window.center()
         window.isReleasedWhenClosed = false
         window.isRestorable = false

@@ -10,6 +10,7 @@ import Combine
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var model: AppModel!
     private var systemMonitor: SystemMonitor!
+    private var menuBarSpaceMonitor: MenuBarSpaceMonitor!
     private var nowPlayingService: NowPlayingService!
     private var notchController: NotchWindowController!
     private var menuBarController: MenuBarController!
@@ -27,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         model = AppModel()
         systemMonitor = SystemMonitor()
+        menuBarSpaceMonitor = MenuBarSpaceMonitor()
         nowPlayingService = NowPlayingService()
 
         configureActions()
@@ -49,6 +51,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         nowPlayingService.onPermissionDeniedChanged = { [weak self] isDenied in
             self?.model.updateMusicPermissionDenied(isDenied)
         }
+        menuBarSpaceMonitor.onCrowdingChanged = { [weak self] isCrowded in
+            self?.model.updateMenuBarCrowding(isCrowded)
+        }
+        menuBarSpaceMonitor.onAccessibilityChanged = { [weak self] isGranted in
+            self?.model.updateAccessibilityGranted(isGranted)
+        }
 
         model.$refreshRate
             .dropFirst()
@@ -66,6 +74,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         nowPlayingService.start()
         #endif
         systemMonitor.start(interval: model.refreshRate.seconds)
+        menuBarSpaceMonitor.setEnabled(model.hideWhenMenuBarCrowded)
+        menuBarSpaceMonitor.start()
 
         #if DEBUG
         runDebugSnapshotIfRequested()
@@ -118,6 +128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         systemMonitor?.stop()
+        menuBarSpaceMonitor?.stop()
         nowPlayingService?.stop()
         notchController?.stop()
         cancellables.removeAll()
@@ -151,6 +162,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         model.onRetryMusicAccess = { [weak self] in
             self?.nowPlayingService.retryAccess()
+        }
+        model.onMenuBarAwarenessChanged = { [weak self] in
+            guard let self else { return }
+            self.menuBarSpaceMonitor.setEnabled(self.model.hideWhenMenuBarCrowded)
+        }
+        model.onRequestAccessibility = { [weak self] in
+            self?.menuBarSpaceMonitor.requestAccessibility()
+        }
+        model.onOpenAccessibilitySettings = { [weak self] in
+            self?.openAccessibilitySettings()
         }
     }
 
@@ -186,12 +207,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Windows
 
     private func openSettings() {
+        // Never leave the island covering the settings window while it opens.
+        notchController?.collapseImmediately()
         if settingsWindowController == nil {
             settingsWindowController = SettingsWindowController(model: model)
         }
         NSApp.activate(ignoringOtherApps: true)
         settingsWindowController?.showWindow(nil)
         settingsWindowController?.window?.makeKeyAndOrderFront(nil)
+    }
+
+    private func openAccessibilitySettings() {
+        guard
+            let url = URL(
+                string:
+                    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+            )
+        else { return }
+        NSWorkspace.shared.open(url)
     }
 
     private func showAboutPanel() {

@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Combine
 
 /// User-selectable sampling cadence.
@@ -61,6 +62,17 @@ final class AppModel: ObservableObject {
         }
     }
 
+    @Published var hideWhenMenuBarCrowded: Bool {
+        didSet {
+            guard oldValue != hideWhenMenuBarCrowded else { return }
+            defaults.set(hideWhenMenuBarCrowded, forKey: Keys.hideWhenMenuBarCrowded)
+            onMenuBarAwarenessChanged?()
+            if hideWhenMenuBarCrowded && !accessibilityGranted {
+                onRequestAccessibility?()
+            }
+        }
+    }
+
     // MARK: - Observable state
 
     @Published private(set) var metrics: SystemMetrics
@@ -70,6 +82,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var track: NowPlayingTrack?
     @Published private(set) var musicAvailable = true
     @Published private(set) var musicPermissionDenied = false
+    @Published private(set) var accessibilityGranted = AXIsProcessTrusted()
+    @Published private(set) var isMenuBarCrowded = false
     @Published private(set) var reduceMotion: Bool
     @Published var isExpanded = false
     @Published var isPinned = false
@@ -87,6 +101,9 @@ final class AppModel: ObservableObject {
     var onNextTrack: (() -> Void)?
     var onPreviousTrack: (() -> Void)?
     var onRetryMusicAccess: (() -> Void)?
+    var onMenuBarAwarenessChanged: (() -> Void)?
+    var onRequestAccessibility: (() -> Void)?
+    var onOpenAccessibilitySettings: (() -> Void)?
 
     // MARK: - Private
 
@@ -97,6 +114,7 @@ final class AppModel: ObservableObject {
         static let menuBarIcon = "menuBarIcon"
         static let hoverToExpand = "hoverToExpand"
         static let refreshRate = "refreshRate"
+        static let hideWhenMenuBarCrowded = "hideWhenMenuBarCrowded"
     }
 
     init() {
@@ -104,6 +122,7 @@ final class AppModel: ObservableObject {
         menuBarIcon = savedIcon ?? .waveform
         hoverToExpand = defaults.object(forKey: Keys.hoverToExpand) as? Bool ?? true
         refreshRate = RefreshRate(rawValue: defaults.integer(forKey: Keys.refreshRate)) ?? .balanced
+        hideWhenMenuBarCrowded = defaults.object(forKey: Keys.hideWhenMenuBarCrowded) as? Bool ?? true
         layout = NotchLayout.current()
         metrics = SystemMetrics.placeholder(memoryTotalBytes: hardware.memoryBytes)
         reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -144,6 +163,14 @@ final class AppModel: ObservableObject {
 
     func updateMusicPermissionDenied(_ isDenied: Bool) {
         musicPermissionDenied = isDenied
+    }
+
+    func updateAccessibilityGranted(_ isGranted: Bool) {
+        accessibilityGranted = isGranted
+    }
+
+    func updateMenuBarCrowding(_ isCrowded: Bool) {
+        isMenuBarCrowded = isCrowded
     }
 
     func updateLayout(_ newLayout: NotchLayout) {
