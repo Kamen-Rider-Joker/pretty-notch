@@ -4,7 +4,7 @@
 
 ![Pretty Notch 展开预览](Screenshots/preview.png)
 
-> 上图为运行窗口截图与桌面背景的合成预览；原始窗口渲染见 [Screenshots/expanded.png](Screenshots/expanded.png)，顶部肩部细节见 [Screenshots/seam-detail.png](Screenshots/seam-detail.png)。
+> 上图为运行窗口截图与桌面背景的合成预览；原始窗口渲染见 [Screenshots/expanded.png](Screenshots/expanded.png)，顶部肩部细节见 [Screenshots/seam-detail.png](Screenshots/seam-detail.png)。菜单栏拥挤时的收起/恢复过渡见 [Screenshots/crowding-animation.gif](Screenshots/crowding-animation.gif)。
 
 ![设置窗口](Screenshots/settings.png)
 
