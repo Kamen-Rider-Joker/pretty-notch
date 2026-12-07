@@ -31,6 +31,8 @@ final class NotchWindowController: NSObject {
     private var suppressHoverUntilPointerExit = false
     private var isOrderedOutForCrowding = false
     private var isCrowdingHiding = false
+    private var crowdingDecisionTask: Task<Void, Never>?
+    private var pendingCrowdingShouldHide: Bool?
     private var targetExpanded = false
     private var hasStarted = false
 
@@ -81,6 +83,7 @@ final class NotchWindowController: NSObject {
     }
 
     func stop() {
+        cancelCrowdingDecision()
         interactionTimer?.invalidate()
         interactionTimer = nil
         animationTimer?.invalidate()
@@ -95,6 +98,7 @@ final class NotchWindowController: NSObject {
         suppressHoverUntilPointerExit = false
         guard !targetExpanded else { return }
 
+        cancelCrowdingDecision()
         isCrowdingHiding = false
         panel.ignoresMouseEvents = false
 
@@ -210,6 +214,43 @@ final class NotchWindowController: NSObject {
         let isCrowded = crowded ?? model.isMenuBarCrowded
         let isOpen = targetExpanded || (expanded ?? model.isExpanded)
         let shouldHide = isCrowded && !isOpen
+        let currentlyHidden = isOrderedOutForCrowding || isCrowdingHiding
+
+        guard shouldHide != currentlyHidden else {
+            cancelCrowdingDecision()
+            return
+        }
+        scheduleCrowdingDecision(shouldHide: shouldHide)
+    }
+
+    /// Waits 1.5 s before reacting, so a menu bar that briefly fills and clears
+    /// does not make the compact bar flicker in and out.
+    private func scheduleCrowdingDecision(shouldHide: Bool) {
+        if crowdingDecisionTask != nil, pendingCrowdingShouldHide == shouldHide {
+            return
+        }
+
+        crowdingDecisionTask?.cancel()
+        pendingCrowdingShouldHide = shouldHide
+        crowdingDecisionTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.crowdingDecisionTask = nil
+            guard let pending = self.pendingCrowdingShouldHide else { return }
+            self.pendingCrowdingShouldHide = nil
+            self.applyCrowdingVisibility(shouldHide: pending)
+        }
+    }
+
+    private func cancelCrowdingDecision() {
+        crowdingDecisionTask?.cancel()
+        crowdingDecisionTask = nil
+        pendingCrowdingShouldHide = nil
+    }
+
+    private func applyCrowdingVisibility(shouldHide: Bool) {
+        let expected = model.isMenuBarCrowded && !(targetExpanded || model.isExpanded)
+        guard expected == shouldHide else { return }
 
         if shouldHide {
             panel.ignoresMouseEvents = true
@@ -220,6 +261,7 @@ final class NotchWindowController: NSObject {
             targetWindowSize = layout.crowdedWindowSize
             startFrameAnimation()
         } else {
+            guard !targetExpanded, !model.isExpanded else { return }
             panel.ignoresMouseEvents = false
             guard isOrderedOutForCrowding || isCrowdingHiding else { return }
 
@@ -249,6 +291,7 @@ final class NotchWindowController: NSObject {
         layout = NotchLayout.current()
         model.updateLayout(layout)
 
+        cancelCrowdingDecision()
         animationTimer?.invalidate()
         animationTimer = nil
         velocity = .zero

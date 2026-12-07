@@ -16,7 +16,15 @@ struct NotchRootView: View {
         GeometryReader { proxy in
             let layout = model.layout
             let visibleHeight = max(0, proxy.size.height)
-            let radius = min(30, visibleHeight / 2)
+            let collapsedHeight = layout.collapsedWindowSize.height
+            let expandedHeight = layout.expandedWindowSize.height
+            let expansionProgress =
+                expandedHeight > collapsedHeight
+                ? min(max((visibleHeight - collapsedHeight) / (expandedHeight - collapsedHeight), 0), 1)
+                : 1
+            let radius =
+                NotchLayout.collapsedCornerRadius
+                + (30 - NotchLayout.collapsedCornerRadius) * expansionProgress
             let shoulder = seamRadius(for: proxy.size.width, layout: layout)
             let shape = NotchIslandShape(
                 horizontalInset: 0,
