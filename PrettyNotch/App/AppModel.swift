@@ -84,7 +84,6 @@ final class AppModel: ObservableObject {
     @Published private(set) var musicPermissionDenied = false
     @Published private(set) var accessibilityGranted = AXIsProcessTrusted()
     @Published private(set) var isMenuBarCrowded = false
-    @Published private(set) var isCrowdingHidden = false
     @Published private(set) var reduceMotion: Bool
     @Published var isExpanded = false
     @Published var isPinned = false
@@ -172,10 +171,6 @@ final class AppModel: ObservableObject {
 
     func updateMenuBarCrowding(_ isCrowded: Bool) {
         isMenuBarCrowded = isCrowded
-    }
-
-    func updateCrowdingHidden(_ isHidden: Bool) {
-        isCrowdingHidden = isHidden
     }
 
     func updateLayout(_ newLayout: NotchLayout) {

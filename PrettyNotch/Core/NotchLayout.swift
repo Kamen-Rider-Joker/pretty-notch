@@ -36,6 +36,15 @@ struct NotchLayout: Equatable {
         collapsedVisibleSize
     }
 
+    /// The width the compact bar retracts to when the menu bar is full: just the
+    /// camera housing. If the display has no notch, retract to a single point.
+    var crowdedWindowSize: CGSize {
+        CGSize(
+            width: max(1, notchWidth),
+            height: collapsedVisibleSize.height
+        )
+    }
+
     var expandedWindowSize: CGSize {
         CGSize(
             width: expandedVisibleSize.width + Self.topSeamRadius * 2,

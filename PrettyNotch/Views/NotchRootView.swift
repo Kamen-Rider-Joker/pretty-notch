@@ -12,10 +12,6 @@ struct NotchRootView: View {
         model.reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.84)
     }
 
-    private var crowdingAnimation: Animation? {
-        model.reduceMotion ? nil : .easeInOut(duration: 0.26)
-    }
-
     var body: some View {
         GeometryReader { proxy in
             let layout = model.layout
@@ -34,9 +30,6 @@ struct NotchRootView: View {
                 content(proxy: proxy, layout: layout, shape: shape)
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
-            .scaleEffect(y: model.isCrowdingHidden ? 0.02 : 1, anchor: .top)
-            .opacity(model.isCrowdingHidden ? 0 : 1)
-            .animation(crowdingAnimation, value: model.isCrowdingHidden)
         }
         .environment(\.colorScheme, .dark)
     }
@@ -52,10 +45,13 @@ struct NotchRootView: View {
     private func content(proxy: GeometryProxy, layout: NotchLayout, shape: NotchIslandShape) -> some View {
         let barHeight = max(layout.notchHeight, 34)
         let barWidth = max(0, proxy.size.width - seamRadius(for: proxy.size.width, layout: layout) * 2)
+        let wingWidth = max(0, (proxy.size.width - layout.notchWidth) / 2)
+        let statusOpacity = min(1, wingWidth / 36)
 
         return ZStack(alignment: .top) {
             NeckStatusBar(model: model, width: barWidth)
                 .frame(width: barWidth, height: barHeight)
+                .opacity(statusOpacity)
                 .position(
                     x: proxy.size.width / 2,
                     y: barHeight / 2
