@@ -1,0 +1,112 @@
+# Pretty Notch
+
+一个为 macOS 刘海屏打造的原生 SwiftUI 状态与音乐面板。鼠标移到屏幕顶部中央，黑色岛屿从刘海自然展开；收起后只留下两翼的实时状态，常驻菜单栏。
+
+![展开状态](Screenshots/expanded.png)
+
+![设置窗口](Screenshots/settings.png)
+
+## 功能
+
+- **刘海悬浮展开**：鼠标进入刘海热区后自动展开，离开后收起；支持固定常驻。
+- **流畅动画**：窗口尺寸使用自写的弹簧积分器（120 Hz，仅动画期间运行），SwiftUI 内容使用 spring 过渡；刘海轮廓在动画中连续变形，而不是两张图交叉淡入。
+- **实时性能监控**：CPU、GPU、统一内存占用，附 32 个采样点的趋势线。
+- **灵动岛式音乐卡片**：显示封面、标题、歌手/专辑、进度、动态波形，并提供上一首 / 播放暂停 / 下一首。
+- **20 款菜单栏图标**：全部来自 SF Symbols，可在设置窗口或菜单栏子菜单中即时切换，并持久化。
+- **低功耗设计**：后台串行队列采样、无进程轮询、收起时停止波形刷新、尊重“减弱动态效果”辅助功能设置。
+- **原生设置窗口**：行为、音乐权限、菜单栏图标、采样频率、关于。
+
+## 环境
+
+- macOS 14.0 或更高版本
+- Xcode 16 或更高版本（工程使用 Xcode 16+ 的可同步源码目录格式）
+- 已在 macOS 27.2 / Xcode 27.2 / Apple M5 Pro（1800 × 1169 pt，刘海 220 × 38 pt）上验证
+
+## 构建与运行
+
+```bash
+# Debug 构建
+make build
+
+# 直接启动
+make run
+
+# Release 构建（ad-hoc 签名，位于 build-release）
+make release
+```
+
+也可以直接打开 `PrettyNotch.xcodeproj`，选择 `PrettyNotch` scheme 后运行。应用是 `LSUIElement`（无 Dock 图标），启动后请查看菜单栏右侧的声波图标。
+
+- 默认悬停自动展开。
+- 菜单栏菜单中选择“展开面板”会固定展开。
+- 设置窗口中的“菜单栏图标”区域提供全部 20 个选项。
+
+## 音乐来源与权限
+
+macOS 15.4 起，系统收紧了私有 MediaRemote 框架：只有 Apple 签名或持有私有 entitlement 的进程才能读取全局 Now Playing 信息。因此本项目采用双路径：
+
+1. macOS 14.x：优先使用 MediaRemote，可获得系统级封面与所有注册播放器。
+2. macOS 15.4+：使用公开的 Apple Events 自动化读取以下播放器：
+   - Music
+   - Spotify
+   - QuickTime Player
+
+第一次读取播放状态时，系统会弹出“Pretty Notch 想要控制 Music/Spotify/QuickTime”的授权提示。允许后即可显示歌曲与封面占位渐变，并可在面板内控制播放。如果误点了“不允许”，请在：
+
+**系统设置 › 隐私与安全性 › 自动化 › Pretty Notch**
+
+中重新开启，或在应用设置中点击“重新请求”。
+
+无封面时，应用会根据曲目信息生成稳定的渐变色调，因此不同歌曲仍然有自己的“岛”配色。
+
+## 性能设计
+
+- **CPU / 内存**：直接读取 Mach host statistics，无子进程、无 shell 调用；默认每 2 秒采样一次，可在设置中改为 1 / 2 / 3 / 5 秒。
+- **GPU**：读取 IOAccelerator 的 `PerformanceStatistics`，不向 Metal 提交任何工作。
+- **音乐**：每 4 秒一次轻量轮询，并且只对正在运行的受支持播放器执行 AppleScript；AppleScript 编译结果按播放器缓存。
+- **动画**：弹簧计时器和波形 `TimelineView` 只在面板展开（或窗口正在改变尺寸）时运行；收起状态不会持续刷新 Canvas。
+- **辅助功能**：系统开启“减弱动态效果”时，窗口直接切换、波形停止循环动画、SwiftUI 过渡关闭。
+- **无后台网络请求**：不上报任何数据；MediaRemote 仅本地读取，AppleScript 仅控制本机播放器。
+
+## 项目结构
+
+```text
+PrettyNotch/
+├── App/          # @main、AppDelegate、AppModel、Debug 预览夹具
+├── Core/         # 刘海布局、硬件信息、指标模型、设计 token、20 款图标
+├── Services/     # 系统监控、Now Playing、AppleScript 播放器适配
+├── Windows/      # NSPanel、弹簧窗口控制器、设置窗口
+├── MenuBar/      # NSStatusItem 与 20 图标子菜单
+├── Views/        # 岛屿形状、指标卡、音乐卡、设置界面
+└── Resources/    # Assets.xcassets / AppIcon
+Config/Info.plist
+PrettyNotch.xcodeproj
+Scripts/          # App Icon 生成脚本
+```
+
+## 设计说明
+
+- 岛屿轮廓是一个随窗口尺寸实时计算的 `Shape`：顶部窄颈贴合物理刘海，向下平滑展开成宽面板。因为窗口和 Shape 同步逐帧变化，展开过程是一条连续的形变曲线。
+- 面板是 `NSPanel` + `.nonactivatingPanel`，悬浮在菜单栏之上，不抢当前应用焦点。托管视图重写了 `acceptsFirstMouse`，所以第一次点击播放按钮就有效，而不是先激活窗口。
+- 三级信息层级：菜单栏图标 → 收起时的刘海两翼 → 悬停展开的完整面板。维持“ glanceable ”工具的使用节奏。
+
+## 开发辅助
+
+Debug 构建支持从命令行生成窗口截图（不影响 Release）：
+
+```bash
+# 展开状态，带演示曲目
+./build/Build/Products/Debug/PrettyNotch.app/Contents/MacOS/PrettyNotch \
+  --snapshot "$PWD/Screenshots/expanded.png" --expanded --demo-track --quit-after-snapshot
+
+# 设置窗口
+./build/Build/Products/Debug/PrettyNotch.app/Contents/MacOS/PrettyNotch \
+  --snapshot-settings "$PWD/Screenshots/settings.png" --quit-after-snapshot
+```
+
+## 已知限制
+
+- MediaRemote 是私有 API，不适用于 Mac App Store；本项目面向本地自用与开源分发。
+- macOS 15.4+ 的第三方播放器（如网易云音乐、QQ 音乐）若没有脚本接口，无法读取 Now Playing；可等待系统开放公开 API，或接入 MediaRemote Adapter。
+- 应用没有做公证。Release 构建使用 ad-hoc 签名，首次打开可能需要在 Finder 中右键 → 打开。
+- 仅在单刘海屏 + 外接屏环境验证；多屏切换会重新计算刘海位置，但更复杂的拓扑（合盖、竖屏）仍建议实测。

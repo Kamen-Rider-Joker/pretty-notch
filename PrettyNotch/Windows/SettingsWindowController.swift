@@ -1,0 +1,74 @@
+import AppKit
+import SwiftUI
+
+/// A single reusable settings window.
+///
+/// Keeping this outside SwiftUI's Settings scene means the menu bar item can open
+/// it directly while the app remains an accessory (no Dock icon).
+@MainActor
+final class SettingsWindowController: NSWindowController {
+    init(model: AppModel) {
+        let hosting = NSHostingController(rootView: SettingsView(model: model))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 840, height: 680),
+            styleMask: [.titled, .closable, .miniaturizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "Pretty Notch 设置"
+        window.contentViewController = hosting
+        window.setContentSize(NSSize(width: 840, height: 680))
+        window.center()
+        window.isReleasedWhenClosed = false
+        window.isRestorable = false
+        window.tabbingMode = .disallowed
+        window.backgroundColor = .windowBackgroundColor
+        window.titlebarAppearsTransparent = false
+
+        super.init(window: window)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("SettingsWindowController is created in code only")
+    }
+
+    #if DEBUG
+    /// Development-only: renders the settings window for visual review.
+    func writeSnapshot(to url: URL) {
+        guard let view = window?.contentView else { return }
+        view.window?.displayIfNeeded()
+
+        let scale = window?.backingScaleFactor ?? 2
+        let width = max(1, Int(view.bounds.width * scale))
+        let height = max(1, Int(view.bounds.height * scale))
+        guard let representation = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: width,
+            pixelsHigh: height,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else { return }
+
+        representation.size = view.bounds.size
+        view.cacheDisplay(in: view.bounds, to: representation)
+        guard let data = representation.representation(using: .png, properties: [:]) else { return }
+        try? FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try? data.write(to: url)
+        print("Settings snapshot written: \(url.path) (\(width)x\(height))")
+    }
+    #endif
+
+    override func showWindow(_ sender: Any?) {
+        super.showWindow(sender)
+        window?.makeKeyAndOrderFront(nil)
+    }
+}

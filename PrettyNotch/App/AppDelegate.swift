@@ -1,0 +1,215 @@
+import AppKit
+import Combine
+
+/// Owns the app's long-lived services and wires them together.
+///
+/// The delegate acts as the composition root. UI objects only know about AppModel
+/// and small action closures, which keeps the panel, menu bar, and settings window
+/// independently testable and prevents retain cycles.
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var model: AppModel!
+    private var systemMonitor: SystemMonitor!
+    private var nowPlayingService: NowPlayingService!
+    private var notchController: NotchWindowController!
+    private var menuBarController: MenuBarController!
+    private var settingsWindowController: SettingsWindowController?
+    private var cancellables: Set<AnyCancellable> = []
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        #if DEBUG
+        if !CommandLine.arguments.contains("--regular") {
+            NSApp.setActivationPolicy(.accessory)
+        }
+        #else
+        NSApp.setActivationPolicy(.accessory)
+        #endif
+
+        model = AppModel()
+        systemMonitor = SystemMonitor()
+        nowPlayingService = NowPlayingService()
+
+        configureActions()
+
+        notchController = NotchWindowController(model: model)
+        notchController.start()
+
+        menuBarController = MenuBarController(model: model)
+        configureMenuBarActions()
+
+        systemMonitor.onSample = { [weak self] sample in
+            self?.model.apply(sample)
+        }
+        nowPlayingService.onTrackChanged = { [weak self] track in
+            self?.model.updateNowPlaying(track)
+        }
+        nowPlayingService.onAvailabilityChanged = { [weak self] isAvailable in
+            self?.model.updateMusicAvailability(isAvailable)
+        }
+        nowPlayingService.onPermissionDeniedChanged = { [weak self] isDenied in
+            self?.model.updateMusicPermissionDenied(isDenied)
+        }
+
+        model.$refreshRate
+            .dropFirst()
+            .sink { [weak self] rate in
+                self?.systemMonitor.setInterval(rate.seconds)
+            }
+            .store(in: &cancellables)
+
+        #if DEBUG
+        // A demo track would be immediately cleared by the real MediaRemote poll.
+        if !DebugSupport.wantsDemoTrack {
+            nowPlayingService.start()
+        }
+        #else
+        nowPlayingService.start()
+        #endif
+        systemMonitor.start(interval: model.refreshRate.seconds)
+
+        #if DEBUG
+        runDebugSnapshotIfRequested()
+        if CommandLine.arguments.contains("--test-playback") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                self?.nowPlayingService.togglePlayPause()
+            }
+        }
+        #endif
+    }
+
+    #if DEBUG
+    private func runDebugSnapshotIfRequested() {
+        let notchSnapshotPath = DebugSupport.snapshotPath
+        let settingsSnapshotPath = DebugSupport.settingsSnapshotPath
+        guard notchSnapshotPath != nil || settingsSnapshotPath != nil else { return }
+
+        if DebugSupport.wantsDemoTrack {
+            model.updateNowPlaying(DebugSupport.makeDemoTrack())
+        }
+        if DebugSupport.wantsExpandedSnapshot {
+            model.isPinned = true
+            notchController.expand()
+        }
+        if settingsSnapshotPath != nil {
+            openSettings()
+        }
+
+        if let settingsSnapshotPath {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                self?.settingsWindowController?.writeSnapshot(
+                    to: URL(fileURLWithPath: settingsSnapshotPath)
+                )
+            }
+        }
+
+        if let notchSnapshotPath {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6.5) { [weak self] in
+                self?.notchController.writeSnapshot(to: URL(fileURLWithPath: notchSnapshotPath))
+            }
+        }
+
+        if DebugSupport.shouldQuitAfterSnapshot {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 7.0) {
+                NSApp.terminate(nil)
+            }
+        }
+    }
+    #endif
+
+    func applicationWillTerminate(_ notification: Notification) {
+        systemMonitor?.stop()
+        nowPlayingService?.stop()
+        notchController?.stop()
+        cancellables.removeAll()
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
+        true
+    }
+
+    // MARK: - Wiring
+
+    private func configureActions() {
+        model.onOpenSettings = { [weak self] in
+            self?.openSettings()
+        }
+        model.onCollapseRequested = { [weak self] in
+            self?.notchController.collapse(force: true)
+        }
+        model.onPlayPause = { [weak self] in
+            self?.nowPlayingService.togglePlayPause()
+        }
+        model.onNextTrack = { [weak self] in
+            self?.nowPlayingService.nextTrack()
+        }
+        model.onPreviousTrack = { [weak self] in
+            self?.nowPlayingService.previousTrack()
+        }
+        model.onRetryMusicAccess = { [weak self] in
+            self?.nowPlayingService.retryAccess()
+        }
+    }
+
+    private func configureMenuBarActions() {
+        menuBarController.onExpand = { [weak self] in
+            guard let self else { return }
+            self.model.isPinned = true
+            self.notchController.expand()
+        }
+        menuBarController.onCollapse = { [weak self] in
+            guard let self else { return }
+            self.model.isPinned = false
+            self.notchController.collapse(force: true)
+        }
+        menuBarController.onTogglePin = { [weak self] in
+            guard let self else { return }
+            self.model.isPinned.toggle()
+            if self.model.isPinned {
+                self.notchController.expand()
+            }
+        }
+        menuBarController.onOpenSettings = { [weak self] in
+            self?.openSettings()
+        }
+        menuBarController.onShowAbout = { [weak self] in
+            self?.showAboutPanel()
+        }
+        menuBarController.onQuit = {
+            NSApp.terminate(nil)
+        }
+    }
+
+    // MARK: - Windows
+
+    private func openSettings() {
+        #if DEBUG
+        print("Settings open: hover=\(model.hoverToExpand) pinned=\(model.isPinned)")
+        #endif
+        if settingsWindowController == nil {
+            settingsWindowController = SettingsWindowController(model: model)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        settingsWindowController?.showWindow(nil)
+        settingsWindowController?.window?.makeKeyAndOrderFront(nil)
+    }
+
+    private func showAboutPanel() {
+        let credits = NSAttributedString(
+            string: "为刘海屏打造的实时系统与音乐伴侣\n原生 SwiftUI · 低功耗采样",
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 11),
+                .foregroundColor: NSColor.secondaryLabelColor
+            ]
+        )
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .applicationName: "Pretty Notch",
+            .applicationVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0",
+            .credits: credits
+        ])
+        NSApp.activate(ignoringOtherApps: true)
+    }
+}
