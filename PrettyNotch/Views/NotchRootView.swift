@@ -36,33 +36,7 @@ struct NotchRootView: View {
     // MARK: - Background
 
     private func background(shape: NotchIslandShape) -> some View {
-        ZStack {
-            shape.fill(Theme.panelGradient)
-
-            shape
-                .fill(
-                    RadialGradient(
-                        colors: [Theme.violet.opacity(0.15), .clear],
-                        center: .topTrailing,
-                        startRadius: 0,
-                        endRadius: 380
-                    )
-                )
-                .blendMode(.screen)
-
-            shape
-                .fill(
-                    RadialGradient(
-                        colors: [Theme.mint.opacity(0.07), .clear],
-                        center: .topLeading,
-                        startRadius: 0,
-                        endRadius: 300
-                    )
-                )
-                .blendMode(.screen)
-
-            shape.stroke(Theme.specularStroke, lineWidth: 0.8)
-        }
+        shape.fill(Theme.panelBackground)
     }
 
     // MARK: - Content

@@ -188,25 +188,14 @@ struct NowPlayingView: View {
     // MARK: - Surface
 
     private var cardBackground: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [Color.white.opacity(0.062), Color.white.opacity(0.022)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
+        RoundedRectangle(cornerRadius: 22, style: .continuous)
+            .fill(
+                LinearGradient(
+                    colors: [Color.white.opacity(0.058), Color.white.opacity(0.020)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
                 )
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(
-                    RadialGradient(
-                        colors: [tint.opacity(0.15), .clear],
-                        center: .topLeading,
-                        startRadius: 0,
-                        endRadius: 230
-                    )
-                )
-        }
+            )
     }
 }
 
