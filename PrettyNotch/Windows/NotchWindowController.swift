@@ -113,7 +113,7 @@ final class NotchWindowController: NSObject {
         model.isExpanded = true
         outsideSince = nil
         isAnimatingExpansion = true
-        targetWindowSize = layout.expandedWindowSize
+        targetWindowSize = layout.expandedWindowSize(showingNowPlaying: model.track != nil)
         startFrameAnimation()
     }
 
@@ -206,6 +206,26 @@ final class NotchWindowController: NSObject {
                 self?.updateCrowdingVisibility(expanded: isExpanded)
             }
             .store(in: &cancellables)
+
+        model.$track
+            .map { $0 != nil }
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in
+                self?.updateExpandedHeightForTrack()
+            }
+            .store(in: &cancellables)
+    }
+
+    private func updateExpandedHeightForTrack() {
+        guard targetExpanded else { return }
+
+        let size = layout.expandedWindowSize(showingNowPlaying: model.track != nil)
+        guard abs(size.height - targetWindowSize.height) > 0.5 else { return }
+
+        targetWindowSize = size
+        isAnimatingExpansion = size.height > currentWindowSize.height
+        startFrameAnimation()
     }
 
     /// Hides only the compact overlay. Hover tracking stays alive, so moving to the
@@ -297,7 +317,10 @@ final class NotchWindowController: NSObject {
         velocity = .zero
         isCrowdingHiding = false
 
-        let size = targetExpanded ? layout.expandedWindowSize : layout.collapsedWindowSize
+        let size =
+            targetExpanded
+            ? layout.expandedWindowSize(showingNowPlaying: model.track != nil)
+            : layout.collapsedWindowSize
         currentWindowSize = size
         targetWindowSize = size
         panel.setFrame(layout.frame(forWindowSize: size), display: true)
@@ -318,7 +341,8 @@ final class NotchWindowController: NSObject {
         }
 
         if targetExpanded {
-            if layout.expandedHotZone.contains(location) {
+            let hotZone = layout.expandedHotZone(showingNowPlaying: model.track != nil)
+            if hotZone.contains(location) {
                 outsideSince = nil
             } else {
                 if outsideSince == nil {

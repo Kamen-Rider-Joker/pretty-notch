@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var systemMonitor: SystemMonitor!
     private var menuBarSpaceMonitor: MenuBarSpaceMonitor!
     private var nowPlayingService: NowPlayingService!
+    private var inputMethodMonitor: InputMethodMonitor!
     private var lyricsService: LyricsService!
     private var notchController: NotchWindowController!
     private var menuBarController: MenuBarController!
@@ -35,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         systemMonitor = SystemMonitor()
         menuBarSpaceMonitor = MenuBarSpaceMonitor()
         nowPlayingService = NowPlayingService()
+        inputMethodMonitor = InputMethodMonitor()
         lyricsService = LyricsService()
 
         configureActions()
@@ -61,6 +63,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         nowPlayingService.onPermissionDeniedChanged = { [weak self] isDenied in
             self?.model.updateMusicPermissionDenied(isDenied)
         }
+        inputMethodMonitor.onChange = { [weak self] method in
+            self?.model.updateInputMethod(method)
+        }
         menuBarSpaceMonitor.onCrowdingChanged = { [weak self] isCrowded in
             self?.model.updateMenuBarCrowding(isCrowded)
         }
@@ -84,13 +89,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         #if DEBUG
         // A demo track would be immediately cleared by the real MediaRemote poll.
-        if !DebugSupport.wantsDemoTrack {
+        if !DebugSupport.wantsDemoTrack && !DebugSupport.wantsNoNowPlaying {
             nowPlayingService.start()
         }
         #else
         nowPlayingService.start()
         #endif
         systemMonitor.start(interval: model.refreshRate.seconds)
+        inputMethodMonitor.start()
         menuBarSpaceMonitor.setEnabled(model.hideWhenMenuBarCrowded)
         menuBarSpaceMonitor.start()
 
@@ -145,6 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         systemMonitor?.stop()
+        inputMethodMonitor?.stop()
         menuBarSpaceMonitor?.stop()
         lyricsService?.cancel()
         nowPlayingService?.stop()

@@ -9,6 +9,7 @@ import AppKit
 struct NotchLayout: Equatable {
     static let maximumExpandedWidth: CGFloat = 660
     static let expandedHeight: CGFloat = 396
+    static let compactExpandedHeight: CGFloat = 260
 
     /// Bottom-corner radius of the compact bar. The hardware notch uses a small
     /// radius rather than a full capsule; matching it keeps the black bar from
@@ -34,10 +35,11 @@ struct NotchLayout: Equatable {
         CGSize(width: collapsedWidth, height: max(notchHeight, 34))
     }
 
-    var expandedVisibleSize: CGSize {
-        CGSize(
+    func expandedVisibleSize(showingNowPlaying: Bool) -> CGSize {
+        let base = showingNowPlaying ? Self.expandedHeight : Self.compactExpandedHeight
+        return CGSize(
             width: expandedWidth,
-            height: min(Self.expandedHeight, screenFrame.height - 80)
+            height: min(base, screenFrame.height - 80)
         )
     }
 
@@ -54,10 +56,11 @@ struct NotchLayout: Equatable {
         )
     }
 
-    var expandedWindowSize: CGSize {
-        CGSize(
-            width: expandedVisibleSize.width + Self.topSeamRadius * 2,
-            height: expandedVisibleSize.height
+    func expandedWindowSize(showingNowPlaying: Bool) -> CGSize {
+        let visible = expandedVisibleSize(showingNowPlaying: showingNowPlaying)
+        return CGSize(
+            width: visible.width + Self.topSeamRadius * 2,
+            height: visible.height
         )
     }
 
@@ -68,12 +71,16 @@ struct NotchLayout: Equatable {
     }
 
     /// Interaction area while expanded. A little padding prevents flicker at the edge.
-    var expandedHotZone: CGRect {
-        visibleScreenRect(expanded: true).insetBy(dx: -10, dy: -10)
+    func expandedHotZone(showingNowPlaying: Bool) -> CGRect {
+        visibleScreenRect(expanded: true, showingNowPlaying: showingNowPlaying)
+            .insetBy(dx: -10, dy: -10)
     }
 
-    func visibleScreenRect(expanded: Bool) -> CGRect {
-        let size = expanded ? expandedWindowSize : collapsedWindowSize
+    func visibleScreenRect(expanded: Bool, showingNowPlaying: Bool = true) -> CGRect {
+        let size =
+            expanded
+            ? expandedWindowSize(showingNowPlaying: showingNowPlaying)
+            : collapsedWindowSize
         return CGRect(
             x: screenFrame.midX - size.width / 2,
             y: screenFrame.maxY - size.height,

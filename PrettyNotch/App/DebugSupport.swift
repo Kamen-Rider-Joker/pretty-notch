@@ -30,6 +30,10 @@ enum DebugSupport {
         CommandLine.arguments.contains("--demo-track")
     }
 
+    static var wantsNoNowPlaying: Bool {
+        CommandLine.arguments.contains("--no-now-playing")
+    }
+
     static var shouldQuitAfterSnapshot: Bool {
         CommandLine.arguments.contains("--quit-after-snapshot")
     }

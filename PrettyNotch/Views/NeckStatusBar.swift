@@ -43,32 +43,52 @@ struct NeckStatusBar: View {
                 .frame(width: model.layout.notchWidth)
 
             HStack(spacing: 4) {
-                if let artwork = model.track?.artwork {
-                    Image(nsImage: artwork)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 18, height: 18)
-                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .stroke(Color.white.opacity(0.15), lineWidth: 0.5)
-                        )
-                } else {
-                    Image(systemName: "music.note")
-                        .font(.system(size: 8.5, weight: .semibold))
-                        .foregroundStyle(Theme.secondaryText)
-                        .frame(width: 18, height: 18)
-                }
+                if let track = model.track {
+                    if let artwork = track.artwork {
+                        Image(nsImage: artwork)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 18, height: 18)
+                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .stroke(Color.white.opacity(0.15), lineWidth: 0.5)
+                            )
+                    } else {
+                        Image(systemName: "music.note")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(Theme.secondaryText)
+                            .frame(width: 18, height: 18)
+                    }
 
-                WaveformView(
-                    isPlaying: model.track?.isPlaying ?? false,
-                    color: model.track.map { Color(artworkTint: $0.tint) } ?? Theme.secondaryText,
-                    barCount: 4,
-                    animated: !model.reduceMotion
-                )
-                .frame(width: 18, height: 12)
+                    WaveformView(
+                        isPlaying: track.isPlaying,
+                        color: Color(artworkTint: track.tint),
+                        barCount: 4,
+                        animated: !model.reduceMotion
+                    )
+                    .frame(width: 18, height: 12)
+                } else if !model.isExpanded, let method = model.inputMethod {
+                    Image(systemName: "keyboard")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(Theme.secondaryText)
+
+                    Text(method.shortName)
+                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Theme.primaryText.opacity(0.86))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                } else if !model.isExpanded {
+                    Image(systemName: "keyboard")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(Theme.secondaryText)
+                }
             }
             .frame(width: max(0, wingWidth - 14), alignment: .trailing)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(model.track == nil ? "当前输入法" : "正在播放")
+            .accessibilityValue(model.track == nil ? (model.inputMethod?.name ?? "未知") : (model.track?.title ?? ""))
+            .accessibilityHidden(model.track == nil && model.isExpanded)
             .padding(.trailing, 14)
         }
         .frame(width: max(0, width), height: max(model.layout.notchHeight, 34))

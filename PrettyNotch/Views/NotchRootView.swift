@@ -15,9 +15,10 @@ struct NotchRootView: View {
     var body: some View {
         GeometryReader { proxy in
             let layout = model.layout
+            let showingNowPlaying = model.track != nil
             let visibleHeight = max(0, proxy.size.height)
             let collapsedHeight = layout.collapsedWindowSize.height
-            let expandedHeight = layout.expandedWindowSize.height
+            let expandedHeight = layout.expandedWindowSize(showingNowPlaying: showingNowPlaying).height
             let expansionProgress =
                 expandedHeight > collapsedHeight
                 ? min(max((visibleHeight - collapsedHeight) / (expandedHeight - collapsedHeight), 0), 1)
@@ -55,6 +56,9 @@ struct NotchRootView: View {
         let barWidth = max(0, proxy.size.width - seamRadius(for: proxy.size.width, layout: layout) * 2)
         let wingWidth = max(0, (proxy.size.width - layout.notchWidth) / 2)
         let statusOpacity = min(1, wingWidth / 36)
+        let expandedContentSize = layout.expandedVisibleSize(
+            showingNowPlaying: model.track != nil
+        )
 
         return ZStack(alignment: .top) {
             NeckStatusBar(model: model, width: barWidth)
@@ -68,25 +72,26 @@ struct NotchRootView: View {
             if model.isExpanded {
                 ExpandedPanelView(model: model)
                     .frame(
-                        width: layout.expandedVisibleSize.width,
-                        height: layout.expandedVisibleSize.height
+                        width: expandedContentSize.width,
+                        height: expandedContentSize.height
                     )
                     .position(
                         x: proxy.size.width / 2,
-                        y: layout.expandedVisibleSize.height / 2
+                        y: expandedContentSize.height / 2
                     )
                     .transition(.opacity.combined(with: .offset(y: -8)))
             }
         }
         .mask(shape.fill(Color.white))
         .animation(contentAnimation, value: model.isExpanded)
+        .animation(contentAnimation, value: model.track == nil)
     }
 
     /// The compact tab keeps a subtle shoulder so it never meets the screen edge
     /// at a hard 90°; the full panel flares a little wider while it expands.
     private func seamRadius(for windowWidth: CGFloat, layout: NotchLayout) -> CGFloat {
         let collapsedWidth = layout.collapsedWindowSize.width
-        let expandedWidth = layout.expandedWindowSize.width
+        let expandedWidth = layout.expandedWindowSize(showingNowPlaying: model.track != nil).width
         guard expandedWidth > collapsedWidth else { return 0 }
 
         let progress = (windowWidth - collapsedWidth) / (expandedWidth - collapsedWidth)

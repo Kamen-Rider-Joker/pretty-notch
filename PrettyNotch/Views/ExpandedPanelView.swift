@@ -6,6 +6,10 @@ struct ExpandedPanelView: View {
 
     private var layout: NotchLayout { model.layout }
 
+    private var contentSize: CGSize {
+        layout.expandedVisibleSize(showingNowPlaying: model.track != nil)
+    }
+
     private var cpuDetail: String {
         "\(model.hardware.cpuCoreCount) 核"
     }
@@ -35,13 +39,15 @@ struct ExpandedPanelView: View {
 
             Color.clear.frame(height: 12)
 
-            nowPlayingHeader
-                .frame(height: 18)
+            if model.track != nil {
+                nowPlayingHeader
+                    .frame(height: 18)
 
-            Color.clear.frame(height: 6)
+                Color.clear.frame(height: 6)
 
-            NowPlayingView(model: model)
-                .frame(height: 124)
+                NowPlayingView(model: model)
+                    .frame(height: 124)
+            }
 
             Spacer(minLength: 0)
 
@@ -51,8 +57,8 @@ struct ExpandedPanelView: View {
         .padding(.horizontal, 22)
         .padding(.bottom, 8)
         .frame(
-            width: layout.expandedVisibleSize.width,
-            height: layout.expandedVisibleSize.height,
+            width: contentSize.width,
+            height: contentSize.height,
             alignment: .topLeading
         )
         .accessibilityElement(children: .contain)

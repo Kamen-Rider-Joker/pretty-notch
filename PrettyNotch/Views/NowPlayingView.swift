@@ -17,7 +17,7 @@ struct NowPlayingView: View {
             if let track = model.track {
                 activeContent(track)
             } else {
-                idleContent
+                Color.clear
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -149,58 +149,6 @@ struct NowPlayingView: View {
             }
         }
         .frame(height: 24)
-    }
-
-    // MARK: - Idle
-
-    private var idleContent: some View {
-        HStack(spacing: 14) {
-            ArtworkView(image: nil, tint: Theme.violet, size: 100)
-
-            VStack(alignment: .leading, spacing: 5) {
-                Text(idleTitle)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Theme.primaryText)
-                Text(idleDetail)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(Theme.secondaryText)
-                    .lineLimit(2)
-
-                Spacer(minLength: 2)
-
-                HStack(spacing: 5) {
-                    Image(systemName: model.musicPermissionDenied ? "lock.fill" : "dot.radiowaves.left.and.right")
-                        .font(.system(size: 9, weight: .semibold))
-                    Text(model.musicPermissionDenied ? "系统设置 › 隐私与安全性 › 自动化" : "系统 Now Playing")
-                        .font(.system(size: 10, weight: .medium))
-                        .lineLimit(1)
-                }
-                .foregroundStyle(model.musicPermissionDenied ? Theme.peach : Theme.tertiaryText)
-            }
-
-            Spacer(minLength: 4)
-
-            WaveformView(isPlaying: false, color: Theme.secondaryText, barCount: 5)
-                .frame(width: 38, height: 28)
-                .opacity(0.7)
-        }
-        .padding(12)
-    }
-
-    private var idleTitle: String {
-        if model.musicPermissionDenied { return "需要音乐访问权限" }
-        if !model.musicAvailable { return "无法读取音乐" }
-        return "暂无播放内容"
-    }
-
-    private var idleDetail: String {
-        if model.musicPermissionDenied {
-            return "允许 Pretty Notch 控制 Music、Spotify 或 QuickTime；QQ 音乐通过辅助功能读取。"
-        }
-        if !model.musicAvailable {
-            return "系统未提供 Now Playing 接口，音乐信息暂不可用。"
-        }
-        return "在 Music、Spotify、QuickTime 或 QQ 音乐中开始播放，这里会自动同步。"
     }
 
     // MARK: - Surface

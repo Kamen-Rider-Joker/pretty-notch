@@ -88,6 +88,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var gpuHistory: [Double] = []
     @Published private(set) var memoryHistory: [Double] = []
     @Published private(set) var track: NowPlayingTrack?
+    @Published private(set) var inputMethod: InputMethod?
     @Published private(set) var lyrics: SyncedLyrics?
     @Published private(set) var musicAvailable = true
     @Published private(set) var musicPermissionDenied = false
@@ -167,6 +168,10 @@ final class AppModel: ObservableObject {
 
     func updateNowPlaying(_ track: NowPlayingTrack?) {
         self.track = track
+    }
+
+    func updateInputMethod(_ method: InputMethod?) {
+        inputMethod = method
     }
 
     func updateLyrics(_ lyrics: SyncedLyrics?) {
