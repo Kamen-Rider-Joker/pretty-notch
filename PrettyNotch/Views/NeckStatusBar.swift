@@ -21,17 +21,14 @@ struct NeckStatusBar: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            HStack(spacing: 4) {
+            HStack(spacing: 5) {
                 Circle()
                     .fill(Theme.mint.opacity(0.95))
-                    .frame(width: 4, height: 4)
-                Image(systemName: "cpu")
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(Theme.mint.opacity(0.9))
+                    .frame(width: 5, height: 5)
                 Text(cpuText)
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(Theme.primaryText.opacity(0.86))
+                    .foregroundStyle(Theme.primaryText.opacity(0.92))
             }
             .frame(width: max(0, wingWidth - 14), alignment: .leading)
             .padding(.leading, 14)
