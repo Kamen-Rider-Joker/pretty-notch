@@ -12,7 +12,7 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		AA0000000000000000000006 /* PrettyNotch */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = PrettyNotch; sourceTree = "<group>"; };
+		AA0000000000000000000006 /* Sources */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); name = Sources; path = Sources; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -29,7 +29,7 @@
 		AA0000000000000000000004 = {
 			isa = PBXGroup;
 			children = (
-				AA0000000000000000000006 /* PrettyNotch */,
+				AA0000000000000000000006 /* Sources */,
 				AA0000000000000000000008 /* Config */,
 				AA0000000000000000000005 /* Products */,
 			);
@@ -67,7 +67,7 @@
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
-				AA0000000000000000000006 /* PrettyNotch */,
+				AA0000000000000000000006 /* Sources */,
 			);
 			name = PrettyNotch;
 			packageProductDependencies = (

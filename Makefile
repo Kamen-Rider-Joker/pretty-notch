@@ -28,4 +28,4 @@ clean:
 	rm -rf $(DEBUG_BUILD) $(RELEASE_BUILD) dist
 
 lint:
-	xcrun swift-format lint --strict --configuration .swift-format --recursive PrettyNotch
+	xcrun swift-format lint --strict --configuration .swift-format --recursive Sources

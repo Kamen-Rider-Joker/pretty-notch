@@ -117,6 +117,6 @@ guard let png = rendered.representation(using: .png, properties: [:]) else {
 }
 
 let output = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-    .appendingPathComponent("PrettyNotch/Resources/Assets.xcassets/AppIcon.appiconset/icon_1024.png")
+    .appendingPathComponent("Sources/Resources/Assets.xcassets/AppIcon.appiconset/icon_1024.png")
 try png.write(to: output)
 print("Wrote \(output.path)")

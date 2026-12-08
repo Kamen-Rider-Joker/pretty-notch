@@ -9,7 +9,7 @@ cd "$ROOT_DIR"
 
 swift Scripts/generate_app_icon.swift
 
-BASE="PrettyNotch/Resources/Assets.xcassets/AppIcon.appiconset"
+BASE="Sources/Resources/Assets.xcassets/AppIcon.appiconset"
 sips -z 16 16 "$BASE/icon_1024.png" --out "$BASE/icon_16.png" >/dev/null
 sips -z 32 32 "$BASE/icon_1024.png" --out "$BASE/icon_32.png" >/dev/null
 sips -z 64 64 "$BASE/icon_1024.png" --out "$BASE/icon_64.png" >/dev/null

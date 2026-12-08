@@ -101,7 +101,7 @@ QQ 音乐由内置适配器读取，即使主窗口关闭也能显示当前歌�
 ## 项目结构
 
 ```text
-PrettyNotch/
+Sources/
 ├── App/          # @main、AppDelegate、AppModel、Debug 预览夹具
 ├── Core/         # 刘海布局、硬件信息、指标模型、设计 token、20 款图标
 ├── Services/     # 系统监控、Now Playing、MediaRemoteAdapter、歌词、播放器适配
