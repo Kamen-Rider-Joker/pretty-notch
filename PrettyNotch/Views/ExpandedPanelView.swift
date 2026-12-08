@@ -27,7 +27,9 @@ struct ExpandedPanelView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Color.clear.frame(height: layout.notchHeight + 40)
+            Color.clear.frame(
+                height: layout.notchHeight + (model.track != nil ? 40 : 20)
+            )
 
             header
                 .frame(height: 26)

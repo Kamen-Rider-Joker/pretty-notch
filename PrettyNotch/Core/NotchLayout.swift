@@ -9,7 +9,7 @@ import AppKit
 struct NotchLayout: Equatable {
     static let maximumExpandedWidth: CGFloat = 660
     static let expandedHeight: CGFloat = 396
-    static let compactExpandedHeight: CGFloat = 260
+    static let compactExpandedHeight: CGFloat = 234
 
     /// Bottom-corner radius of the compact bar. The hardware notch uses a small
     /// radius rather than a full capsule; matching it keeps the black bar from
