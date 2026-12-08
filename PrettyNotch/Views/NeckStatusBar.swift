@@ -2,10 +2,11 @@ import SwiftUI
 
 /// The always-visible strip along the top of the island.
 ///
-/// Left: live CPU load. Right: compact artwork plus a live waveform. The strip
-/// remains visible during expansion, so the island feels continuous rather than
-/// swapped out for a different surface. The bars are animated by Core Animation,
-/// so the always-visible collapsed state costs no per-frame SwiftUI work.
+/// Left: live CPU load. Right: a live waveform while music plays, otherwise the
+/// current input method. The strip remains visible during expansion, so the
+/// island feels continuous rather than swapped out for a different surface. The
+/// bars are animated by Core Animation, so the always-visible collapsed state
+/// costs no per-frame SwiftUI work.
 struct NeckStatusBar: View {
     @ObservedObject var model: AppModel
     let width: CGFloat
@@ -41,30 +42,13 @@ struct NeckStatusBar: View {
 
             HStack(spacing: 4) {
                 if let track = model.track {
-                    if let artwork = track.artwork {
-                        Image(nsImage: artwork)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 18, height: 18)
-                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                    .stroke(Color.white.opacity(0.15), lineWidth: 0.5)
-                            )
-                    } else {
-                        Image(systemName: "music.note")
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundStyle(Theme.secondaryText)
-                            .frame(width: 18, height: 18)
-                    }
-
                     WaveformView(
                         isPlaying: track.isPlaying,
                         color: Color(artworkTint: track.tint),
                         barCount: 4,
                         animated: !model.reduceMotion
                     )
-                    .frame(width: 18, height: 12)
+                    .frame(width: 24, height: 14)
                 } else if !model.isExpanded, let method = model.inputMethod {
                     Image(systemName: "keyboard")
                         .font(.system(size: 9, weight: .semibold))
