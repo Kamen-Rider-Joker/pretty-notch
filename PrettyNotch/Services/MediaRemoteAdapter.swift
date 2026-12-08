@@ -18,6 +18,17 @@ enum MediaRemoteAdapter {
         let playbackRate: Double
         let isPlaying: Bool
         let timestamp: Date
+
+        var identity: String {
+            uniqueIdentifier.isEmpty
+                ? [bundleIdentifier, title, artist].joined(separator: "|")
+                : uniqueIdentifier
+        }
+    }
+
+    struct Artwork: Sendable {
+        let trackID: String
+        let data: Data
     }
 
     struct Paths: Sendable {
@@ -38,6 +49,34 @@ enum MediaRemoteAdapter {
             let info = object as? [String: Any]
         else { return nil }
         return parse(info)
+    }
+
+    /// Fetches one cover on demand. The streaming helper deliberately runs with
+    /// `--no-artwork` so playback changes stay tiny; this read is only done once
+    /// per track and the decoded image is cached by the caller.
+    static func fetchArtwork() -> Artwork? {
+        guard let paths = prepare() else { return nil }
+        guard let data = run(paths, arguments: ["get"]), data.count > 2,
+            let object = try? JSONSerialization.jsonObject(with: data),
+            let info = object as? [String: Any]
+        else { return nil }
+
+        let title = string(info["title"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return nil }
+
+        let artist = string(info["artist"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let bundleID = string(info["bundleIdentifier"])
+        let uniqueID = string(info["contentItemIdentifier"])
+        let trackID =
+            uniqueID.isEmpty
+            ? [bundleID, title, artist].joined(separator: "|")
+            : uniqueID
+        let encoded = string(info["artworkData"])
+        guard !trackID.isEmpty, !encoded.isEmpty,
+            let imageData = Data(base64Encoded: encoded)
+        else { return nil }
+
+        return Artwork(trackID: trackID, data: imageData)
     }
 
     /// Sends a MediaRemote command (0 play, 1 pause, 4 next, 5 previous).

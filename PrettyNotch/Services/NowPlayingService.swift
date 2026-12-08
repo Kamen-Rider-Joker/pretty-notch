@@ -88,6 +88,10 @@ final class NowPlayingService: NSObject {
         label: "com.yong.prettynotch.media-remote-adapter",
         qos: .utility
     )
+    private let artworkQueue = DispatchQueue(
+        label: "com.yong.prettynotch.media-remote-artwork",
+        qos: .utility
+    )
     private let automation = ScriptedPlayerAutomation()
     private var accessibilityInFlight = false
     private var adapterInFlight = false
@@ -391,10 +395,9 @@ final class NowPlayingService: NSObject {
         }
 
         usingAdapterTrack = true
-        let identity =
-            snapshot.uniqueIdentifier.isEmpty
-            ? [snapshot.bundleIdentifier, snapshot.title, snapshot.artist].joined(separator: "|")
-            : snapshot.uniqueIdentifier
+        let identity = snapshot.identity
+        let cachedArtwork = artworkCache.object(forKey: identity as NSString)
+        let cachedTint = tintCache.object(forKey: identity as NSString)
 
         let track = NowPlayingTrack(
             id: identity,
@@ -405,13 +408,17 @@ final class NowPlayingService: NSObject {
             elapsedAtReference: snapshot.elapsed,
             referenceDate: snapshot.timestamp,
             playbackRate: snapshot.playbackRate,
-            artwork: nil,
-            tint: ScriptedPlayerAutomation.tint(for: identity),
+            artwork: cachedArtwork,
+            tint: cachedTint ?? ScriptedPlayerAutomation.tint(for: identity),
             sourceBundleID: snapshot.bundleIdentifier,
             sourceName: sourceName(for: snapshot.bundleIdentifier)
         )
         setPermissionDenied(false)
         publish(track)
+
+        if cachedArtwork == nil {
+            requestAdapterArtwork(for: identity)
+        }
     }
 
     private func refreshLegacyNowPlaying() {
@@ -668,6 +675,42 @@ final class NowPlayingService: NSObject {
     }
 
     // MARK: - Artwork
+
+    /// The stream intentionally omits artwork. Once a track is known, fetch its
+    /// cover with a single one-shot adapter read and let the existing cache and
+    /// decoder handle the image.
+    private func requestAdapterArtwork(for trackID: String) {
+        guard !trackID.isEmpty,
+            artworkCache.object(forKey: trackID as NSString) == nil,
+            !artworkInFlight.contains(trackID),
+            !artworkFailures.contains(trackID)
+        else { return }
+
+        artworkInFlight.insert(trackID)
+        artworkQueue.async { [weak self] in
+            let artwork = MediaRemoteAdapter.fetchArtwork()
+            Task { @MainActor [weak self] in
+                guard let self, self.isRunning else { return }
+                guard let artwork else {
+                    self.artworkInFlight.remove(trackID)
+                    self.noteArtworkFailure(trackID)
+                    return
+                }
+                guard artwork.trackID == trackID else {
+                    self.artworkInFlight.remove(trackID)
+                    return
+                }
+                self.decodeArtwork(artwork.data, trackID: trackID)
+            }
+        }
+    }
+
+    private func noteArtworkFailure(_ trackID: String) {
+        if artworkFailures.count > 80 {
+            artworkFailures.removeAll()
+        }
+        artworkFailures.insert(trackID)
+    }
 
     private func decodeArtwork(_ data: Data, trackID: String) {
         artworkInFlight.insert(trackID)
