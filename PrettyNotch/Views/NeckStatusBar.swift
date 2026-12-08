@@ -45,6 +45,7 @@ struct NeckStatusBar: View {
                     WaveformView(
                         isPlaying: track.isPlaying,
                         color: Color(artworkTint: track.tint),
+                        style: model.waveformStyle,
                         barCount: 4,
                         animated: !model.reduceMotion
                     )

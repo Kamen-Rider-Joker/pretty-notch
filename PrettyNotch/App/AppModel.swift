@@ -81,6 +81,13 @@ final class AppModel: ObservableObject {
         }
     }
 
+    @Published var waveformStyle: WaveformStyle {
+        didSet {
+            guard oldValue != waveformStyle else { return }
+            defaults.set(waveformStyle.rawValue, forKey: Keys.waveformStyle)
+        }
+    }
+
     // MARK: - Observable state
 
     @Published private(set) var metrics: SystemMetrics
@@ -127,6 +134,7 @@ final class AppModel: ObservableObject {
         static let refreshRate = "refreshRate"
         static let hideWhenMenuBarCrowded = "hideWhenMenuBarCrowded"
         static let showLyrics = "showLyrics"
+        static let waveformStyle = "waveformStyle"
     }
 
     init() {
@@ -136,6 +144,7 @@ final class AppModel: ObservableObject {
         refreshRate = RefreshRate(rawValue: defaults.integer(forKey: Keys.refreshRate)) ?? .balanced
         hideWhenMenuBarCrowded = defaults.object(forKey: Keys.hideWhenMenuBarCrowded) as? Bool ?? true
         showLyrics = defaults.object(forKey: Keys.showLyrics) as? Bool ?? true
+        waveformStyle = WaveformStyle(rawValue: defaults.string(forKey: Keys.waveformStyle) ?? "") ?? .bars
         layout = NotchLayout.current()
         metrics = SystemMetrics.placeholder(memoryTotalBytes: hardware.memoryBytes)
         reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion

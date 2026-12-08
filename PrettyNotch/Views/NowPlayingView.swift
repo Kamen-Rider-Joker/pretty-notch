@@ -71,6 +71,7 @@ struct NowPlayingView: View {
                     WaveformView(
                         isPlaying: track.isPlaying,
                         color: accent,
+                        style: model.waveformStyle,
                         barCount: 5,
                         animated: !model.reduceMotion
                     )

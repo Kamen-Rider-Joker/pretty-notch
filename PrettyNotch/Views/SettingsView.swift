@@ -138,7 +138,8 @@ struct SettingsView: View {
     private var musicSection: some View {
         settingsSection(
             title: "音乐",
-            subtitle: "通过内置适配器读取；失败时回退到播放器自动化。"
+            subtitle: "通过内置适配器读取；失败时回退到播放器自动化。",
+            headerAccessory: AnyView(waveformStyleMenu)
         ) {
             VStack(spacing: 12) {
                 HStack(alignment: .center, spacing: 12) {
@@ -170,6 +171,25 @@ struct SettingsView: View {
                 }
             }
         }
+    }
+
+    private var waveformStyleMenu: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "waveform")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(.secondary)
+
+            Picker("波形样式", selection: $model.waveformStyle) {
+                ForEach(WaveformStyle.allCases) { style in
+                    Text(style.title).tag(style)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .controlSize(.small)
+            .fixedSize()
+        }
+        .help("选择波形样式")
     }
 
     private var lyricsSection: some View {
@@ -292,12 +312,22 @@ struct SettingsView: View {
     private func settingsSection<Content: View>(
         title: String,
         subtitle: String?,
+        headerAccessory: AnyView? = nil,
         @ViewBuilder content: () -> Content
     ) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 13, weight: .semibold))
+                HStack(spacing: 8) {
+                    Text(title)
+                        .font(.system(size: 13, weight: .semibold))
+
+                    Spacer(minLength: 8)
+
+                    if let headerAccessory {
+                        headerAccessory
+                    }
+                }
+
                 if let subtitle {
                     Text(subtitle)
                         .font(.system(size: 11))
