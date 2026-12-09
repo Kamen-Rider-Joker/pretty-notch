@@ -119,6 +119,7 @@ final class MenuBarSpaceMonitor {
         let panelWidth = layout.collapsedWindowSize.width
         let menuBarY = accessibilityMenuBarY(for: screenFrame)
         let pids = statusItemProcessIDs()
+        let wasCrowded = lastCrowded
 
         isQuerying = true
         queue.async { [weak self] in
@@ -126,7 +127,8 @@ final class MenuBarSpaceMonitor {
                 screenFrame: screenFrame,
                 menuBarY: menuBarY,
                 panelWidth: panelWidth,
-                statusItemPIDs: pids
+                statusItemPIDs: pids,
+                wasCrowded: wasCrowded
             )
 
             Task { @MainActor in
@@ -170,7 +172,8 @@ final class MenuBarSpaceMonitor {
         screenFrame: CGRect,
         menuBarY: CGFloat,
         panelWidth: CGFloat,
-        statusItemPIDs: [pid_t]
+        statusItemPIDs: [pid_t],
+        wasCrowded: Bool
     ) -> Bool {
         guard let appMenuRight = appMenuRightEdge(screenFrame: screenFrame, menuBarY: menuBarY) else {
             return false
@@ -179,7 +182,10 @@ final class MenuBarSpaceMonitor {
         let statusLeft = statusItemLeftEdge(screenFrame: screenFrame, pids: statusItemPIDs)
         let panelMinX = screenFrame.midX - panelWidth / 2
         let panelMaxX = screenFrame.midX + panelWidth / 2
-        let margin: CGFloat = 10
+        // Hysteresis: it takes only a 4 pt gap to declare the menu bar too full,
+        // but 20 pt to clear the verdict again. Without it, the menu shifting a
+        // few points while apps switch flips the verdict and blinks the island.
+        let margin: CGFloat = wasCrowded ? 20 : 4
 
         if appMenuRight + margin > panelMinX {
             return true

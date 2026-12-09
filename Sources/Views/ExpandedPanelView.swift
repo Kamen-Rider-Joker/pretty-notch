@@ -1,10 +1,16 @@
+import AppKit
 import SwiftUI
 
 /// The full island surface revealed on hover.
 struct ExpandedPanelView: View {
     @ObservedObject var model: AppModel
+    var layoutOverride: NotchLayout? = nil
 
-    private var layout: NotchLayout { model.layout }
+    @State private var didCopyAddress = false
+    @State private var isHoveringAddress = false
+    @State private var copyFeedbackToken = 0
+
+    private var layout: NotchLayout { layoutOverride ?? model.layout }
 
     private var contentSize: CGSize {
         layout.expandedVisibleSize(showingNowPlaying: model.track != nil)
@@ -89,20 +95,11 @@ struct ExpandedPanelView: View {
 
             Spacer(minLength: 8)
 
-            SymbolButton(
-                systemName: model.isPinned ? "pin.fill" : "pin",
-                label: model.isPinned ? "取消固定" : "固定展开",
-                isActive: model.isPinned
-            ) {
-                model.isPinned.toggle()
-            }
-
             SymbolButton(systemName: "gearshape.fill", label: "打开设置") {
                 model.onOpenSettings?()
             }
 
             SymbolButton(systemName: "chevron.up", label: "收起面板") {
-                model.isPinned = false
                 model.onCollapseRequested?()
             }
         }
@@ -181,20 +178,97 @@ struct ExpandedPanelView: View {
 
             Spacer(minLength: 4)
 
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(menuBarStatus.color)
-                    .frame(width: 4, height: 4)
+            menuBarBadge
 
-                Text(menuBarStatus.text)
+            Rectangle()
+                .fill(Color.white.opacity(0.12))
+                .frame(width: 1, height: 8)
+
+            addressBadge
+        }
+    }
+
+    private var menuBarBadge: some View {
+        HStack(spacing: 5) {
+            Circle()
+                .fill(menuBarStatus.color)
+                .frame(width: 4, height: 4)
+
+            Text(menuBarStatus.text)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(menuBarStatus.warning ? Theme.peach : Theme.tertiaryText)
+                .lineLimit(1)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("菜单栏保护")
+        .accessibilityValue(menuBarStatus.text)
+    }
+
+    /// The address of the interface other machines on the LAN would reach, kept in
+    /// the corner where it is easy to read out. One click copies it.
+    private var addressBadge: some View {
+        Button(action: copyLocalAddress) {
+            HStack(spacing: 5) {
+                Image(systemName: addressSymbolName)
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(didCopyAddress ? Theme.mint : Theme.tertiaryText)
+                    .frame(width: 10)
+
+                Text(addressText)
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(menuBarStatus.warning ? Theme.peach : Theme.tertiaryText)
+                    .monospacedDigit()
+                    .foregroundStyle(
+                        isHoveringAddress && addressAvailable
+                            ? Theme.secondaryText
+                            : Theme.tertiaryText
+                    )
                     .lineLimit(1)
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("菜单栏保护")
-            .accessibilityValue(menuBarStatus.text)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .disabled(!addressAvailable)
+        .onHover { isHoveringAddress = $0 }
+        .help(addressHelp)
+        .accessibilityLabel("本机 IP 地址")
+        .accessibilityValue(model.metrics.localNetwork?.ipv4 ?? "未连接")
+        .accessibilityHint(addressAvailable ? "复制到剪贴板" : "未连接到局域网")
+        .task(id: copyFeedbackToken) {
+            guard copyFeedbackToken > 0 else { return }
+            try? await Task.sleep(for: .seconds(1.2))
+            guard !Task.isCancelled else { return }
+            didCopyAddress = false
+        }
+    }
+
+    private var addressAvailable: Bool {
+        model.metrics.localNetwork != nil
+    }
+
+    private var addressSymbolName: String {
+        if didCopyAddress { return "checkmark" }
+        return addressAvailable ? "network" : "network.slash"
+    }
+
+    private var addressText: String {
+        guard let address = model.metrics.localNetwork?.ipv4 else { return "IP 未连接" }
+        return "IP \(address)"
+    }
+
+    private var addressHelp: String {
+        guard let network = model.metrics.localNetwork else {
+            return "未连接到局域网"
+        }
+        return "\(network.interfaceName) · 点击复制 IP 地址"
+    }
+
+    private func copyLocalAddress() {
+        guard let address = model.metrics.localNetwork?.ipv4 else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(address, forType: .string)
+        copyFeedbackToken += 1
+        didCopyAddress = true
     }
 
     private var menuBarStatus: (text: String, color: Color, warning: Bool) {

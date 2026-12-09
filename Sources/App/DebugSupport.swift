@@ -38,6 +38,12 @@ enum DebugSupport {
         CommandLine.arguments.contains("--quit-after-snapshot")
     }
 
+    /// Forces dark appearance for a snapshot so the dark palette can be reviewed
+    /// without flipping the whole system appearance.
+    static var wantsDarkSnapshot: Bool {
+        CommandLine.arguments.contains("--dark")
+    }
+
     static func makeDemoTrack() -> NowPlayingTrack {
         NowPlayingTrack(
             id: "pretty-notch-demo-track",

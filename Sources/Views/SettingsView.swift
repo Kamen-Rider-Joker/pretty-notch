@@ -5,14 +5,32 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var model: AppModel
 
-    /// The settings window is fixed at 840 × 700 pt. These three row heights
-    /// let both columns share the same card top and bottom edges.
+    /// Reports the laid-out content height so the window can size itself instead
+    /// of clipping the last row or scrolling for no reason.
+    var onContentHeightChange: ((CGFloat) -> Void)?
+
+    /// Cards are laid out in a grid so a row's two cards share one height, but
+    /// that height comes from the tallest card's content — never from a constant.
+    /// Hard-coded row heights used to clip the header as soon as a row grew.
     private enum Metrics {
-        static let rowSpacing: CGFloat = 16
         static let columnSpacing: CGFloat = 16
-        static let firstRowHeight: CGFloat = 260
-        static let secondRowHeight: CGFloat = 123
-        static let thirdRowHeight: CGFloat = 142
+        static let rowSpacing: CGFloat = 16
+        static let contentWidth: CGFloat = 840
+    }
+
+    /// Opaque card surface. `controlBackgroundColor` turns vibrant inside a
+    /// material-backed window and lets the desktop bleed through the cards, so
+    /// the surface is pinned to an explicit neutral that still follows the
+    /// light/dark appearance.
+    private var cardSurface: Color {
+        Color(
+            nsColor: NSColor(name: nil) { appearance in
+                let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+                return isDark
+                    ? NSColor(srgbRed: 0.129, green: 0.129, blue: 0.141, alpha: 1)
+                    : NSColor(srgbRed: 0.988, green: 0.988, blue: 0.996, alpha: 1)
+            }
+        )
     }
 
     private var version: String {
@@ -21,33 +39,43 @@ struct SettingsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 18) {
                 header
 
-                VStack(spacing: Metrics.rowSpacing) {
-                    settingsRow(height: Metrics.firstRowHeight) {
+                Grid(
+                    alignment: .topLeading,
+                    horizontalSpacing: Metrics.columnSpacing,
+                    verticalSpacing: Metrics.rowSpacing
+                ) {
+                    GridRow {
                         behaviorSection
-                    } right: {
                         iconSection
                     }
 
-                    settingsRow(height: Metrics.secondRowHeight) {
+                    GridRow {
                         musicSection
-                    } right: {
                         lyricsSection
                     }
 
-                    settingsRow(height: Metrics.thirdRowHeight) {
+                    GridRow {
                         performanceSection
-                    } right: {
                         aboutSection
                     }
                 }
             }
             .padding(22)
-            .frame(width: 840, height: 700, alignment: .top)
+            .frame(width: Metrics.contentWidth, alignment: .top)
+            .background(
+                GeometryReader { proxy in
+                    Color.clear.preference(key: ContentHeightKey.self, value: proxy.size.height)
+                }
+            )
+        }
+        .onPreferenceChange(ContentHeightKey.self) { height in
+            onContentHeightChange?(height)
         }
         .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
@@ -63,7 +91,7 @@ struct SettingsView: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text("Pretty Notch")
-                    .font(.system(size: 22, weight: .semibold, design: .rounded))
+                    .font(.system(size: 22, weight: .semibold))
                 Text("刘海屏系统状态与音乐伴侣")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
@@ -85,7 +113,7 @@ struct SettingsView: View {
     private var behaviorSection: some View {
         settingsSection(
             title: "行为",
-            subtitle: "面板在鼠标离开后自动收起，也可以固定常驻。"
+            subtitle: "面板在鼠标离开后自动收起。"
         ) {
             VStack(spacing: 12) {
                 toggleRow(
@@ -94,12 +122,18 @@ struct SettingsView: View {
                     isOn: $model.hoverToExpand
                 )
 
+                if model.hoverToExpand {
+                    Divider()
+                    hoverDelayRow
+                }
+
                 Divider()
 
-                toggleRow(
-                    title: "固定展开",
-                    detail: "保持面板可见，直到手动收起。",
-                    isOn: $model.isPinned
+                segmentedChoiceRow(
+                    title: "右翼下行",
+                    detail: "左翼为 CPU/GPU，右翼上行为内存；这里选下行的读数，播放歌曲时整块让位给波形。",
+                    selection: $model.primaryWingContent,
+                    values: WingContent.allCases.map { ($0.title, $0) }
                 )
 
                 Divider()
@@ -133,6 +167,61 @@ struct SettingsView: View {
                 }
             }
         }
+    }
+
+    /// Dwell control for the hover gesture: the main knob against accidental
+    /// expansion while the pointer crosses the menu bar.
+    private var hoverDelayRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("悬停延迟")
+                        .font(.system(size: 13, weight: .medium))
+                    Text("指针需在刘海上停留这么久才展开；调高可减少误触。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer(minLength: 12)
+            }
+
+            Picker("悬停延迟", selection: $model.hoverDelay) {
+                ForEach(HoverDelay.allCases) { delay in
+                    Text(delay.title).tag(delay)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+        }
+    }
+
+    private func segmentedChoiceRow<Value: Hashable & Identifiable>(
+        title: String,
+        detail: String,
+        selection: Binding<Value>,
+        values: [(String, Value)]
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                Text(detail)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Picker(title, selection: selection) {
+                ForEach(values, id: \.1.id) { item in
+                    Text(item.0).tag(item.1)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .controlSize(.small)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var musicSection: some View {
@@ -284,8 +373,8 @@ struct SettingsView: View {
                     Button("恢复默认设置") {
                         model.menuBarIcon = .waveform
                         model.hoverToExpand = true
+                        model.hoverDelay = .balanced
                         model.refreshRate = .balanced
-                        model.isPinned = false
                         model.hideWhenMenuBarCrowded = true
                     }
                     .buttonStyle(.link)
@@ -296,18 +385,6 @@ struct SettingsView: View {
     }
 
     // MARK: - Building blocks
-
-    private func settingsRow<Left: View, Right: View>(
-        height: CGFloat,
-        @ViewBuilder left: () -> Left,
-        @ViewBuilder right: () -> Right
-    ) -> some View {
-        HStack(alignment: .top, spacing: Metrics.columnSpacing) {
-            left().frame(maxWidth: .infinity)
-            right().frame(maxWidth: .infinity)
-        }
-        .frame(height: height)
-    }
 
     private func settingsSection<Content: View>(
         title: String,
@@ -340,12 +417,12 @@ struct SettingsView: View {
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color(nsColor: .controlBackgroundColor))
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(cardSurface)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(Color(nsColor: .separatorColor).opacity(0.55), lineWidth: 0.7)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.45), lineWidth: 0.8)
         )
     }
 
@@ -366,6 +443,22 @@ struct SettingsView: View {
     }
 }
 
+private struct ContentHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+// MARK: - Window background
+
+/// The settings window sits on a system material instead of an opaque fill, so
+/// it picks up the current macOS window treatment and the desktop behind it.
+///
+/// This is a standard material, not Liquid Glass: glass belongs to the layer of
+/// controls floating above content, while a settings card *is* content
+/// (liquid-glass.md > Where the material belongs). Reduce Transparency falls
+/// back to the opaque window color.
 // MARK: - Icon choice
 
 private struct IconChoiceCell: View {

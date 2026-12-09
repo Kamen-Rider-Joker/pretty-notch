@@ -118,17 +118,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     #if DEBUG
     private func runDebugSnapshotIfRequested() {
-        let notchSnapshotPath = DebugSupport.snapshotPath
-        let settingsSnapshotPath = DebugSupport.settingsSnapshotPath
-        guard notchSnapshotPath != nil || settingsSnapshotPath != nil else { return }
-
+        // Fixtures apply with or without a snapshot path, so the panel can also
+        // be watched by hand (`--demo-track`) while its animations run.
+        if DebugSupport.wantsDarkSnapshot {
+            NSApp.appearance = NSAppearance(named: .darkAqua)
+        }
         if DebugSupport.wantsDemoTrack {
             model.updateNowPlaying(DebugSupport.makeDemoTrack())
         }
         if DebugSupport.wantsExpandedSnapshot {
-            model.isPinned = true
+            notchController.debugHoldExpansion = true
             notchController.expand()
         }
+
+        let notchSnapshotPath = DebugSupport.snapshotPath
+        let settingsSnapshotPath = DebugSupport.settingsSnapshotPath
+        guard notchSnapshotPath != nil || settingsSnapshotPath != nil else { return }
+
         if settingsSnapshotPath != nil {
             openSettings()
         }
@@ -212,21 +218,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func configureMenuBarActions() {
         menuBarController.onExpand = { [weak self] in
-            guard let self else { return }
-            self.model.isPinned = true
-            self.notchController.expand()
+            self?.notchController.expandFromMenu()
         }
         menuBarController.onCollapse = { [weak self] in
-            guard let self else { return }
-            self.model.isPinned = false
-            self.notchController.collapse(force: true)
-        }
-        menuBarController.onTogglePin = { [weak self] in
-            guard let self else { return }
-            self.model.isPinned.toggle()
-            if self.model.isPinned {
-                self.notchController.expand()
-            }
+            self?.notchController.collapse(force: true)
         }
         menuBarController.onOpenSettings = { [weak self] in
             self?.openSettings()
@@ -287,7 +282,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         NSApp.orderFrontStandardAboutPanel(options: [
             .applicationName: "Pretty Notch",
-            .applicationVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0",
+            .applicationVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.1",
             .credits: credits,
         ])
         NSApp.activate(ignoringOtherApps: true)

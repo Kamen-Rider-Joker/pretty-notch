@@ -27,14 +27,27 @@ final class NotchWindowController: NSObject {
     private var isAnimatingExpansion = false
 
     private var outsideSince: Date?
+    private var hoveredSince: Date?
     private var lastCollapsedAt = Date.distantPast
     private var suppressHoverUntilPointerExit = false
-    private var isOrderedOutForCrowding = false
+
+    /// The menu bar is nowhere near the notch, so an expansion started there
+    /// would collapse before the pointer could arrive. Keep it open until the
+    /// pointer has visited the panel once.
+    private var awaitsPointerEntry = false
+
     private var isCrowdingHiding = false
     private var crowdingDecisionTask: Task<Void, Never>?
+    private var occlusionObserver: NSObjectProtocol?
     private var pendingCrowdingShouldHide: Bool?
     private var targetExpanded = false
     private var hasStarted = false
+
+    #if DEBUG
+    /// Snapshot automation needs the panel to stay open while the image is
+    /// written, which no longer has a user-facing "pin" to lean on.
+    var debugHoldExpansion = false
+    #endif
 
     init(model: AppModel) {
         let layout = NotchLayout.current()
@@ -58,10 +71,16 @@ final class NotchWindowController: NSObject {
         model.updateLayout(layout)
         observeModel()
         observeScreenChanges()
+
+        observeOcclusion()
+
     }
 
     deinit {
         NotificationCenter.default.removeObserver(self)
+        if let occlusionObserver {
+            NotificationCenter.default.removeObserver(occlusionObserver)
+        }
     }
 
     // MARK: - Lifecycle
@@ -94,20 +113,20 @@ final class NotchWindowController: NSObject {
 
     // MARK: - Expansion
 
+    /// Expands from the menu bar, where the pointer never crosses the hot zone.
+    func expandFromMenu() {
+        awaitsPointerEntry = true
+        expand()
+    }
+
     func expand() {
+        hoveredSince = nil
         suppressHoverUntilPointerExit = false
         guard !targetExpanded else { return }
 
         cancelCrowdingDecision()
         isCrowdingHiding = false
         panel.ignoresMouseEvents = false
-
-        if isOrderedOutForCrowding {
-            isOrderedOutForCrowding = false
-            currentWindowSize = layout.crowdedWindowSize
-            panel.setFrame(layout.frame(forWindowSize: currentWindowSize), display: false)
-            panel.orderFrontRegardless()
-        }
 
         targetExpanded = true
         model.isExpanded = true
@@ -119,15 +138,14 @@ final class NotchWindowController: NSObject {
 
     func collapse(force: Bool = false) {
         if force {
-            model.isPinned = false
             // The pointer is usually still over the close button after a forced
             // collapse. Wait for it to leave before hover can reopen the panel.
             suppressHoverUntilPointerExit = true
         }
-        guard force || !model.isPinned else { return }
         guard targetExpanded || currentWindowSize != layout.collapsedWindowSize else { return }
 
         targetExpanded = false
+        awaitsPointerEntry = false
         model.isExpanded = false
         outsideSince = nil
         lastCollapsedAt = Date()
@@ -140,12 +158,12 @@ final class NotchWindowController: NSObject {
     /// Closes the island without animating, used before a settings window appears
     /// so the panel never sits on top of it.
     func collapseImmediately() {
-        model.isPinned = false
         guard targetExpanded || model.isExpanded || currentWindowSize != layout.collapsedWindowSize else {
             return
         }
 
         targetExpanded = false
+        awaitsPointerEntry = false
         model.isExpanded = false
         outsideSince = nil
         lastCollapsedAt = Date()
@@ -185,14 +203,6 @@ final class NotchWindowController: NSObject {
     }
 
     private func observeModel() {
-        model.$isPinned
-            .dropFirst()
-            .sink { [weak self] isPinned in
-                guard let self, isPinned else { return }
-                self.expand()
-            }
-            .store(in: &cancellables)
-
         model.$isMenuBarCrowded
             .dropFirst()
             .sink { [weak self] isCrowded in
@@ -234,7 +244,7 @@ final class NotchWindowController: NSObject {
         let isCrowded = crowded ?? model.isMenuBarCrowded
         let isOpen = targetExpanded || (expanded ?? model.isExpanded)
         let shouldHide = isCrowded && !isOpen
-        let currentlyHidden = isOrderedOutForCrowding || isCrowdingHiding
+        let currentlyHidden = isCrowdingHiding
 
         guard shouldHide != currentlyHidden else {
             cancelCrowdingDecision()
@@ -274,7 +284,6 @@ final class NotchWindowController: NSObject {
 
         if shouldHide {
             panel.ignoresMouseEvents = true
-            guard !isOrderedOutForCrowding else { return }
             guard !isCrowdingHiding || targetWindowSize != layout.crowdedWindowSize else { return }
 
             isCrowdingHiding = true
@@ -283,19 +292,72 @@ final class NotchWindowController: NSObject {
         } else {
             guard !targetExpanded, !model.isExpanded else { return }
             panel.ignoresMouseEvents = false
-            guard isOrderedOutForCrowding || isCrowdingHiding else { return }
+            guard isCrowdingHiding else { return }
 
             isCrowdingHiding = false
-            if isOrderedOutForCrowding {
-                isOrderedOutForCrowding = false
-                currentWindowSize = layout.crowdedWindowSize
-                panel.setFrame(layout.frame(forWindowSize: currentWindowSize), display: false)
-                panel.orderFrontRegardless()
-            }
-
             targetWindowSize = layout.collapsedWindowSize
             startFrameAnimation()
         }
+    }
+
+    /// Notices when the panel is covered for a long while (lock, sleep, display
+    /// off) so it can spring back when it returns.
+    private func observeOcclusion() {
+        occlusionObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification,
+            object: panel,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.handleOcclusionChange()
+            }
+        }
+    }
+
+    private var occludedAt: Date?
+
+    private func handleOcclusionChange() {
+        guard panel.occlusionState.contains(.visible) else {
+            occludedAt = Date()
+            return
+        }
+
+        let hidden = occludedAt.map { Date().timeIntervalSince($0) } ?? 0
+        occludedAt = nil
+
+        // A Dock click cuts to the other desktop: the panel is gone for a frame
+        // or two and comes back at full size, which reads as a pop. A swipe keeps
+        // it out of the compositor for the whole slide animation (~0.6-0.9 s), and
+        // a long absence means the display went away. Only the cut and the long
+        // absence get the spring entrance, so sliding between desktops stays
+        // exactly as it was.
+        guard hidden < 0.3 || hidden > 1.5 else { return }
+        playAppearAnimation()
+    }
+
+    /// Blooms back out of the hardware notch instead of snapping in at full size,
+    /// using the same under-damped spring as a hover expand.
+    private func playAppearAnimation() {
+        guard hasStarted, !isCrowdingHiding else { return }
+
+        let target =
+            targetExpanded
+            ? layout.expandedWindowSize(showingNowPlaying: model.track != nil)
+            : layout.collapsedWindowSize
+
+        guard !model.reduceMotion else {
+            currentWindowSize = target
+            targetWindowSize = target
+            applyWindowSize(target)
+            return
+        }
+
+        currentWindowSize = layout.crowdedWindowSize
+        targetWindowSize = target
+        velocity = .zero
+        applyWindowSize(currentWindowSize)
+        isAnimatingExpansion = true
+        startFrameAnimation()
     }
 
     private func observeScreenChanges() {
@@ -330,19 +392,20 @@ final class NotchWindowController: NSObject {
     // MARK: - Pointer tracking
 
     private func pollPointer() {
+        #if DEBUG
+        if debugHoldExpansion { return }
+        #endif
+
         let location = NSEvent.mouseLocation
         let now = Date()
 
-        if model.isPinned {
-            if !targetExpanded {
-                expand()
-            }
-            return
-        }
-
         if targetExpanded {
+            hoveredSince = nil
             let hotZone = layout.expandedHotZone(showingNowPlaying: model.track != nil)
             if hotZone.contains(location) {
+                outsideSince = nil
+                awaitsPointerEntry = false
+            } else if awaitsPointerEntry {
                 outsideSince = nil
             } else {
                 if outsideSince == nil {
@@ -353,7 +416,10 @@ final class NotchWindowController: NSObject {
                 }
             }
         } else {
-            guard model.hoverToExpand else { return }
+            guard model.hoverToExpand else {
+                hoveredSince = nil
+                return
+            }
 
             if suppressHoverUntilPointerExit {
                 if layout.collapsedHotZone.contains(location) {
@@ -362,8 +428,24 @@ final class NotchWindowController: NSObject {
                 suppressHoverUntilPointerExit = false
             }
 
-            guard now.timeIntervalSince(lastCollapsedAt) > 0.45 else { return }
-            if layout.collapsedHotZone.contains(location) {
+            // Dragging a window or a file across the top edge is never a request
+            // to open the panel, and it is the noisiest source of false positives.
+            guard now.timeIntervalSince(lastCollapsedAt) > 0.45, NSEvent.pressedMouseButtons == 0
+            else {
+                hoveredSince = nil
+                return
+            }
+
+            guard layout.collapsedHotZone.contains(location) else {
+                hoveredSince = nil
+                return
+            }
+
+            // Require the pointer to settle in the hot zone for the configured
+            // dwell time, so crossing the menu bar on the way elsewhere is inert.
+            let since = hoveredSince ?? now
+            hoveredSince = since
+            if now.timeIntervalSince(since) >= model.hoverDelay.seconds {
                 expand()
             }
         }
@@ -398,12 +480,14 @@ final class NotchWindowController: NSObject {
         let dt = min(max(now - lastAnimationTick, 1.0 / 1000.0), 1.0 / 30.0)
         lastAnimationTick = now
 
-        // Expansion gets a touch of overshoot; collapse uses near-critical damping
-        // so the panel disappears without wobbling over the menu bar.
-        let widthStiffness = isAnimatingExpansion ? 300.0 : 430.0
-        let widthDamping = isAnimatingExpansion ? 27.0 : 44.0
-        let heightStiffness = isAnimatingExpansion ? 250.0 : 380.0
-        let heightDamping = isAnimatingExpansion ? 25.0 : 41.0
+        // Expansion wants the Dynamic Island feel: a slow, softly-settling spring
+        // with a few percent of overshoot (zeta ≈ 0.65, settle ≈ 0.45 s) rather
+        // than a quick snap. Collapse stays slightly overdamped so it sinks back
+        // into the notch without wobbling over the menu bar.
+        let widthStiffness = isAnimatingExpansion ? 200.0 : 260.0
+        let widthDamping = isAnimatingExpansion ? 18.5 : 36.0
+        let heightStiffness = isAnimatingExpansion ? 170.0 : 230.0
+        let heightDamping = isAnimatingExpansion ? 17.0 : 33.0
 
         let widthError = targetWindowSize.width - currentWindowSize.width
         let heightError = targetWindowSize.height - currentWindowSize.height
@@ -432,11 +516,10 @@ final class NotchWindowController: NSObject {
         animationTimer?.invalidate()
         animationTimer = nil
 
-        if isCrowdingHiding {
-            isCrowdingHiding = false
-            isOrderedOutForCrowding = true
-            panel.orderOut(nil)
-        }
+        // A crowded island retracts to the hardware notch and stays there as an
+        // invisible, click-through window. Ordering it out made it pop back in a
+        // frame late, which read as a flash on every app switch.
+        isCrowdingHiding = false
     }
 
     private func applyWindowSize(_ size: CGSize) {

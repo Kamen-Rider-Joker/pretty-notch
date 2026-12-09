@@ -7,6 +7,9 @@ struct SystemMetrics: Equatable {
     var memoryUsage: Double?
     var memoryUsedBytes: UInt64
     var memoryTotalBytes: UInt64
+    var localNetwork: LocalNetwork.Address?
+    /// Bytes per second received, averaged over the last sampling interval.
+    var downloadBytesPerSecond: Double?
     var updatedAt: Date
 
     static func placeholder(memoryTotalBytes: UInt64) -> SystemMetrics {
@@ -16,6 +19,8 @@ struct SystemMetrics: Equatable {
             memoryUsage: nil,
             memoryUsedBytes: 0,
             memoryTotalBytes: memoryTotalBytes,
+            localNetwork: nil,
+            downloadBytesPerSecond: nil,
             updatedAt: Date()
         )
     }

@@ -19,6 +19,8 @@ final class SystemMonitor {
     private var isRunning = false
     private var cpuSampler = CPUUsageSampler()
     private var gpuSampler = GPUUsageSampler()
+    private var networkSampler = LocalNetworkSampler()
+    private var throughputSampler = NetworkThroughputSampler()
 
     func start(interval: TimeInterval) {
         let clamped = max(0.5, interval)
@@ -76,6 +78,8 @@ final class SystemMonitor {
         let cpu = cpuSampler.sample()
         let gpu = gpuSampler.sample()
         let memory = MemorySampler.sample(totalBytes: memoryTotalBytes)
+        let network = networkSampler.sample()
+        let download = throughputSampler.sample()
 
         let snapshot = SystemMetrics(
             cpuUsage: cpu,
@@ -83,6 +87,8 @@ final class SystemMonitor {
             memoryUsage: memory?.usage,
             memoryUsedBytes: memory?.used ?? 0,
             memoryTotalBytes: memoryTotalBytes,
+            localNetwork: network,
+            downloadBytesPerSecond: download,
             updatedAt: Date()
         )
 

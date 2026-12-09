@@ -6,7 +6,6 @@ import Combine
 final class MenuBarController: NSObject, NSMenuDelegate {
     var onExpand: (() -> Void)?
     var onCollapse: (() -> Void)?
-    var onTogglePin: (() -> Void)?
     var onOpenSettings: (() -> Void)?
     var onShowAbout: (() -> Void)?
     var onQuit: (() -> Void)?
@@ -19,7 +18,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private enum ItemTag {
         static let expand = 100
         static let collapse = 101
-        static let pin = 102
     }
 
     init(model: AppModel) {
@@ -88,11 +86,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         collapse.tag = ItemTag.collapse
         menu.addItem(collapse)
 
-        let pin = NSMenuItem(title: "固定展开", action: #selector(pinAction), keyEquivalent: "")
-        pin.target = self
-        pin.tag = ItemTag.pin
-        menu.addItem(pin)
-
         menu.addItem(.separator())
 
         let iconItem = NSMenuItem(title: "菜单栏图标", action: nil, keyEquivalent: "")
@@ -143,7 +136,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.item(withTag: ItemTag.expand)?.isEnabled = !model.isExpanded
         menu.item(withTag: ItemTag.collapse)?.isEnabled = model.isExpanded
-        menu.item(withTag: ItemTag.pin)?.state = model.isPinned ? .on : .off
 
         if let iconMenu = menu.item(withTitle: "菜单栏图标")?.submenu {
             for item in iconMenu.items {
@@ -163,10 +155,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func collapseAction() {
         onCollapse?()
-    }
-
-    @objc private func pinAction() {
-        onTogglePin?()
     }
 
     @objc private func settingsAction() {
