@@ -2,38 +2,23 @@ import SwiftUI
 
 /// The always-visible strip along the top of the island.
 ///
-/// Left: CPU and GPU load as one compact "8%/48%" pair. Right: memory in use, or
-/// a live waveform while music plays. The strip remains visible during expansion,
-/// so the island feels continuous rather than swapped out for a different
-/// surface. The bars are animated by Core Animation, so the always-visible
-/// collapsed state costs no per-frame SwiftUI work.
+/// Left: CPU and GPU load as two rows. Right: memory plus the reading chosen in
+/// settings, or a live waveform while music plays. The strip keeps showing while
+/// the panel is expanded, so the four numbers stay put instead of vanishing.
+/// The bars are animated by Core Animation, so the always-visible collapsed
+/// state costs no per-frame SwiftUI work.
 struct NeckStatusBar: View {
     @ObservedObject var model: AppModel
     let width: CGFloat
 
     private enum Wings {
         /// The outermost edge of each wing. 12 pt leaves just enough room for the
-        /// "11%/56%" pair at 14 pt without widening the island.
+        /// "11%" and "118K/s" rows without widening the island.
         static let inset: CGFloat = 12
     }
 
     private var wingWidth: CGFloat {
         max(0, (width - model.layout.notchWidth) / 2)
-    }
-
-    private var cpuText: String {
-        guard let value = model.metrics.cpuUsage else { return "—" }
-        return "\(Int(value.rounded()))%"
-    }
-
-    private var gpuText: String? {
-        guard let value = model.metrics.gpuUsage else { return nil }
-        return "\(Int(value.rounded()))%"
-    }
-
-    private var memoryText: String {
-        guard let value = model.metrics.memoryUsage else { return "—" }
-        return "\(Int(value.rounded()))%"
     }
 
     var body: some View {
@@ -48,44 +33,46 @@ struct NeckStatusBar: View {
             Spacer(minLength: 0)
                 .frame(width: model.layout.notchWidth)
 
-            HStack(spacing: 5) {
-                if !model.isExpanded {
-                    rightWing
-                }
-            }
-            .frame(width: max(0, wingWidth - Wings.inset), alignment: .trailing)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(rightWingLabel)
-            .accessibilityValue(rightWingValue)
-            .accessibilityHidden(model.isExpanded)
-            .padding(.trailing, Wings.inset)
+            rightWing
+                .frame(width: max(0, wingWidth - Wings.inset), alignment: .trailing)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(rightWingLabel)
+                .accessibilityValue(rightWingValue)
+                .padding(.trailing, Wings.inset)
         }
         .frame(width: max(0, width), height: max(model.layout.notchHeight, 34))
         .accessibilityElement(children: .contain)
     }
+
+    // MARK: - Right wing
 
     /// Music takes over the whole right wing: while a track is loaded the two
     /// metric rows give way to a single centred waveform, so the strip reads as
     /// "CPU/GPU · now playing" instead of four competing numbers.
     @ViewBuilder
     private var rightWing: some View {
-        if let track = model.track {
+        // Expanded, the panel is already a full data view: keep the numbers
+        // instead of replacing them with the waveform the card itself shows.
+        if let track = model.track, !model.isExpanded {
             waveform(track)
         } else {
             VStack(alignment: .leading, spacing: 1) {
-                pairRow(color: Theme.peach, text: memoryText)
+                metricRow(color: Theme.peach, value: memoryValue, unit: memoryUnit)
 
                 switch model.primaryWingContent {
                 case .download:
-                    pairRow(color: Theme.violet, text: downloadText)
+                    metricRow(color: Theme.violet, value: downloadValue, unit: downloadUnit)
                 case .inputMethod:
-                    pairRow(color: Theme.secondaryText, text: model.inputMethod?.shortName ?? "—")
+                    metricRow(color: Theme.secondaryText, value: model.inputMethod?.shortName ?? "—")
                 case .clock:
                     TimelineView(.periodic(from: .now, by: 1)) { context in
-                        pairRow(color: Theme.violet, text: clockText(context.date))
+                        metricRow(color: Theme.violet, value: clockText(context.date))
                     }
                 case .network:
-                    pairRow(color: Theme.mint, text: model.metrics.localNetwork?.ipv4 ?? "未连接")
+                    metricRow(
+                        color: Theme.mint,
+                        value: model.metrics.localNetwork?.ipv4 ?? "未连接"
+                    )
                 }
             }
         }
@@ -102,36 +89,93 @@ struct NeckStatusBar: View {
         .frame(width: 30, height: 14)
     }
 
-    private func pairRow(color: Color, text: String) -> some View {
+    // MARK: - Rows
+
+    /// One reading: a colour dot, the number at 12 pt, and its unit smaller and
+    /// dimmer. Units must not compete with the numbers — "K/s" set at 12 pt made
+    /// the download row look bigger than the memory row right above it.
+    private func metricRow(color: Color, value: String, unit: String = "") -> some View {
         HStack(spacing: 4) {
             Circle()
                 .fill(color)
                 .frame(width: 4, height: 4)
-            Text(text)
-                .font(.system(size: 12, weight: .semibold))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+
+            HStack(alignment: .firstTextBaseline, spacing: 0.5) {
+                Text(value)
+                    .font(.system(size: 12, weight: .semibold))
+                    .monospacedDigit()
+
+                if !unit.isEmpty {
+                    Text(unit)
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(Theme.secondaryText)
+                }
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
         }
+    }
+
+    /// CPU and GPU stacked as two short rows rather than squeezed into one
+    /// "11%/56%" token. Each reading keeps its own colour dot, so the pair stays
+    /// readable at wing width even when both numbers are three digits.
+    private var cpuGpuPair: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            metricRow(color: Theme.mint, value: cpuValue, unit: cpuUnit)
+            if !gpuValue.isEmpty {
+                metricRow(color: Theme.periwinkle, value: gpuValue, unit: gpuUnit)
+            }
+        }
+    }
+
+    // MARK: - Readings
+
+    private var cpuValue: String { percentParts(model.metrics.cpuUsage).value }
+    private var cpuUnit: String { percentParts(model.metrics.cpuUsage).unit }
+    private var gpuValue: String { percentParts(model.metrics.gpuUsage).value }
+    private var gpuUnit: String { percentParts(model.metrics.gpuUsage).unit }
+    private var memoryValue: String { percentParts(model.metrics.memoryUsage).value }
+    private var memoryUnit: String { percentParts(model.metrics.memoryUsage).unit }
+
+    private var cpuText: String { text(of: model.metrics.cpuUsage) }
+    private var gpuText: String? {
+        model.metrics.gpuUsage.map(text(of:))
+    }
+    private var memoryText: String { text(of: model.metrics.memoryUsage) }
+
+    private func percentParts(_ value: Double?) -> (value: String, unit: String) {
+        guard let value else { return ("—", "") }
+        return ("\(Int(value.rounded()))", "%")
+    }
+
+    private func text(of value: Double?) -> String {
+        guard let value else { return "—" }
+        return "\(Int(value.rounded()))%"
     }
 
     private func clockText(_ date: Date) -> String {
         date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
     }
 
-    /// Download speed in the narrowest readable form: "0K/s", "840K/s", "2.1M/s".
-    private var downloadText: String {
-        guard let bytes = model.metrics.downloadBytesPerSecond else { return "—" }
+    /// Download speed split so the number and its unit can be typeset apart.
+    private var downloadParts: (value: String, unit: String) {
+        guard let bytes = model.metrics.downloadBytesPerSecond else { return ("—", "") }
         let kilobytes = bytes / 1024
         if kilobytes < 1000 {
-            return String(format: "%.0fK/s", max(0, kilobytes))
+            return (String(format: "%.0f", max(0, kilobytes)), "K/s")
         }
         let megabytes = kilobytes / 1024
         if megabytes < 100 {
-            return String(format: "%.1fM/s", megabytes)
+            return (String(format: "%.1f", megabytes), "M/s")
         }
-        return String(format: "%.0fM/s", megabytes)
+        return (String(format: "%.0f", megabytes), "M/s")
     }
+
+    private var downloadValue: String { downloadParts.value }
+    private var downloadUnit: String { downloadParts.unit }
+    private var downloadText: String { downloadParts.value + downloadParts.unit }
+
+    // MARK: - Accessibility
 
     private var rightWingLabel: String {
         model.track == nil ? model.primaryWingContent.title : "正在播放"
@@ -149,30 +193,6 @@ struct NeckStatusBar: View {
         case .inputMethod: return "\(memory)，输入法 \(model.inputMethod?.name ?? "未知")"
         case .clock: return "\(memory)，\(clockText(.now))"
         case .network: return "\(memory)，\(model.metrics.localNetwork?.ipv4 ?? "未连接")"
-        }
-    }
-
-    /// CPU and GPU stacked as two short rows rather than squeezed into one
-    /// "11%/56%" token. Each reading keeps its own colour dot, so the pair stays
-    /// readable at wing width even when both numbers are three digits.
-    private var cpuGpuPair: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            metricRow(color: Theme.mint, text: cpuText)
-            if let gpuText {
-                metricRow(color: Theme.periwinkle, text: gpuText)
-            }
-        }
-    }
-
-    private func metricRow(color: Color, text: String) -> some View {
-        HStack(spacing: 4) {
-            Circle()
-                .fill(color)
-                .frame(width: 4, height: 4)
-            Text(text)
-                .font(.system(size: 12, weight: .semibold))
-                .monospacedDigit()
-                .lineLimit(1)
         }
     }
 }
