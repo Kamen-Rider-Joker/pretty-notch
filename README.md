@@ -41,7 +41,7 @@ make run
 # Release 构建（ad-hoc 签名，位于 build-release）
 make release
 
-# 生成可分发的 zip（dist/PrettyNotch-1.1-macOS.zip）
+# 生成可分发的 zip（dist/PrettyNotch-1.2-macOS.zip）
 make dist
 ```
 
@@ -95,7 +95,8 @@ QQ 音乐由内置适配器读取，即使主窗口关闭也能显示当前歌�
 - **CPU / 内存**：直接读取 Mach host statistics，无子进程、无 shell 调用；默认每 2 秒采样一次，可在设置中改为 1 / 2 / 3 / 5 秒。
 - **GPU**：读取 IOAccelerator 的 `PerformanceStatistics`，不向 Metal 提交任何工作。
 - **音乐**：内置适配器保持一个常驻 `stream` 进程，系统 Now Playing 变化时推送更新；20 秒看门狗只做低频兜底读取。不再每 4 秒启动 Perl。
-- **动画**：弹簧计时器只在窗口尺寸变化时运行；波形由 Core Animation 在渲染服务器插值，展开和收起状态都不逐帧重建 SwiftUI；播放进度仅在展开时创建。Release 版在 M5 Pro 上实测收起约 0.2–0.4% CPU，展开约 1–2% CPU（开启歌词）。
+- **动画**：弹簧计时器只在窗口尺寸变化时运行；波形与旋转封面都由 Core Animation 在渲染服务器插值，展开和收起状态都不逐帧重建 SwiftUI；播放进度仅在展开时创建。
+- **事件驱动而非轮询**：指针跟踪用全局 `mouseMoved` 监听代替原来的 10 Hz 定时器，停留展开与移开收起改由一次性定时器触发；显卡利用率缓存 `IOAccelerator` 服务并只取单个属性；媒体流看门狗从 20 秒放宽到 120 秒；菜单栏拥挤检测从 1.5 秒放宽到 4.5 秒（切换前台 App 时仍会立即重测）；屏幕休眠时暂停指标采样。Release 版在 M5 Pro 上实测收起空闲约 0.0–0.1% CPU、0 唤醒轮询，展开约 1–2% CPU（开启歌词）。
 - **菜单栏空间**：仅在开启“拥挤时隐藏”时每 1.5 秒读取一次 Accessibility 元素边界，并给 AX 查询设置 0.5 秒超时；不截图、不轮询像素。关闭该功能后计时器停止，前台 App 切换时立即复查。
 - **辅助功能**：系统开启“减弱动态效果”时，窗口直接切换、波形停止循环动画、SwiftUI 过渡关闭。
 - **网络地址**：直接调用 `getifaddrs` 读取接口地址，不启动 `ipconfig` 子进程；最多每 5 秒随采样刷新一次，接口按 en → bridge → 其它 → VPN 排序，排除 AirDrop 等临时链路。

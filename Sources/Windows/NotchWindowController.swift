@@ -16,7 +16,12 @@ final class NotchWindowController: NSObject {
     private let panel: NotchPanel
     private let hostingView: FirstMouseHostingView<NotchRootView>
 
-    private var interactionTimer: Timer?
+    private var pointerMonitor: Any?
+    private var localPointerMonitor: Any?
+    private var hoverDeadline: Task<Void, Never>?
+    private var leaveDeadline: Task<Void, Never>?
+    private var lastPointerCheck: CFTimeInterval = 0
+    private var fallbackTimer: Timer?
     private var animationTimer: Timer?
     private var cancellables: Set<AnyCancellable> = []
 
@@ -48,6 +53,14 @@ final class NotchWindowController: NSObject {
     /// Snapshot automation needs the panel to stay open while the image is
     /// written, which no longer has a user-facing "pin" to lean on.
     var debugHoldExpansion = false
+
+    /// Simulated pointer position, so the hover state machine can be exercised
+    /// without moving the user's cursor.
+    var debugPointerLocation: CGPoint?
+
+    func debugPollPointer() {
+        pollPointer()
+    }
 
     /// Holds the track peek open so a snapshot can capture it.
     func debugShowPeek(_ track: NowPlayingTrack) {
@@ -99,21 +112,12 @@ final class NotchWindowController: NSObject {
         hasStarted = true
         panel.setFrame(layout.frame(forWindowSize: currentWindowSize), display: false)
         panel.orderFrontRegardless()
-
-        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.pollPointer()
-            }
-        }
-        timer.tolerance = 0.02
-        RunLoop.main.add(timer, forMode: .common)
-        interactionTimer = timer
+        startPointerTracking()
     }
 
     func stop() {
         cancelCrowdingDecision()
-        interactionTimer?.invalidate()
-        interactionTimer = nil
+        stopPointerTracking()
         animationTimer?.invalidate()
         animationTimer = nil
         cancellables.removeAll()
@@ -175,6 +179,8 @@ final class NotchWindowController: NSObject {
         suppressHoverUntilPointerExit = false
         guard !targetExpanded else { return }
         cancelPeek()
+        cancelHoverDeadline()
+        cancelLeaveDeadline()
 
         cancelCrowdingDecision()
         isCrowdingHiding = false
@@ -197,6 +203,8 @@ final class NotchWindowController: NSObject {
         guard targetExpanded || currentWindowSize != layout.collapsedWindowSize else { return }
 
         cancelPeek()
+        cancelLeaveDeadline()
+        cancelHoverDeadline()
         targetExpanded = false
         awaitsPointerEntry = false
         model.isExpanded = false
@@ -445,33 +453,99 @@ final class NotchWindowController: NSObject {
 
     // MARK: - Pointer tracking
 
-    private func pollPointer() {
+    /// Pointer tracking is event driven: a global monitor sees moves anywhere on
+    /// the desktop and a local one covers the panel itself. Nothing polls while
+    /// the mouse rests, which is what keeps the app from waking ten times a second.
+    private func startPointerTracking() {
+        let mask: NSEvent.EventTypeMask = [
+            .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
+        ]
+
+        pointerMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] _ in
+            MainActor.assumeIsolated { self?.pointerMoved() }
+        }
+        localPointerMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+            self?.pointerMoved()
+            return event
+        }
+
+        // A refused global monitor (hardened input policy, some remote sessions)
+        // would leave hover dead. Fall back to the old 10 Hz poll in that case.
+        guard pointerMonitor == nil else { return }
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.pollPointer() }
+        }
+        timer.tolerance = 0.02
+        RunLoop.main.add(timer, forMode: .common)
+        fallbackTimer = timer
+    }
+
+    private func stopPointerTracking() {
+        if let pointerMonitor {
+            NSEvent.removeMonitor(pointerMonitor)
+            self.pointerMonitor = nil
+        }
+        if let localPointerMonitor {
+            NSEvent.removeMonitor(localPointerMonitor)
+            self.localPointerMonitor = nil
+        }
+        fallbackTimer?.invalidate()
+        fallbackTimer = nil
+        hoverDeadline?.cancel()
+        hoverDeadline = nil
+        leaveDeadline?.cancel()
+        leaveDeadline = nil
+    }
+
+    private func pointerMoved() {
         #if DEBUG
         if debugHoldExpansion { return }
         #endif
 
-        let location = NSEvent.mouseLocation
+        // Moves arrive at the screen's refresh rate; the geometry checks only need
+        // to keep up with human intent.
+        let now = CACurrentMediaTime()
+        guard now - lastPointerCheck > 1.0 / 30.0 else { return }
+        lastPointerCheck = now
+        pollPointer()
+    }
+
+    private var pointerLocation: CGPoint {
+        #if DEBUG
+        if let debugPointerLocation { return debugPointerLocation }
+        #endif
+        return NSEvent.mouseLocation
+    }
+
+    private func pollPointer() {
+        let location = pointerLocation
         let now = Date()
 
         if targetExpanded {
             hoveredSince = nil
+            cancelHoverDeadline()
             let hotZone = layout.expandedHotZone(showingNowPlaying: model.track != nil)
             if hotZone.contains(location) {
                 outsideSince = nil
                 awaitsPointerEntry = false
+                cancelLeaveDeadline()
             } else if awaitsPointerEntry {
                 outsideSince = nil
+                cancelLeaveDeadline()
             } else {
                 if outsideSince == nil {
                     outsideSince = now
                 }
                 if let outsideSince, now.timeIntervalSince(outsideSince) > 0.38 {
                     collapse()
+                } else {
+                    scheduleLeaveDeadline(after: 0.4)
                 }
             }
         } else {
             guard model.hoverToExpand else {
                 hoveredSince = nil
+                cancelHoverDeadline()
                 return
             }
 
@@ -487,11 +561,13 @@ final class NotchWindowController: NSObject {
             guard now.timeIntervalSince(lastCollapsedAt) > 0.45, NSEvent.pressedMouseButtons == 0
             else {
                 hoveredSince = nil
+                cancelHoverDeadline()
                 return
             }
 
             guard layout.collapsedHotZone.contains(location) else {
                 hoveredSince = nil
+                cancelHoverDeadline()
                 return
             }
 
@@ -499,10 +575,45 @@ final class NotchWindowController: NSObject {
             // dwell time, so crossing the menu bar on the way elsewhere is inert.
             let since = hoveredSince ?? now
             hoveredSince = since
-            if now.timeIntervalSince(since) >= model.hoverDelay.seconds {
+            let remaining = model.hoverDelay.seconds - now.timeIntervalSince(since)
+            if remaining <= 0 {
                 expand()
+            } else {
+                scheduleHoverDeadline(after: remaining)
             }
         }
+    }
+
+    /// The pointer can come to rest inside the hot zone, so the dwell deadline is
+    /// a one-shot wake-up instead of a repeating poll.
+    private func scheduleHoverDeadline(after seconds: TimeInterval) {
+        guard hoverDeadline == nil, seconds > 0 else { return }
+        hoverDeadline = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard let self, !Task.isCancelled else { return }
+            self.hoverDeadline = nil
+            self.pollPointer()
+        }
+    }
+
+    private func cancelHoverDeadline() {
+        hoverDeadline?.cancel()
+        hoverDeadline = nil
+    }
+
+    private func scheduleLeaveDeadline(after seconds: TimeInterval) {
+        guard leaveDeadline == nil else { return }
+        leaveDeadline = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard let self, !Task.isCancelled else { return }
+            self.leaveDeadline = nil
+            self.pollPointer()
+        }
+    }
+
+    private func cancelLeaveDeadline() {
+        leaveDeadline?.cancel()
+        leaveDeadline = nil
     }
 
     // MARK: - Spring animation

@@ -76,12 +76,15 @@ final class MenuBarSpaceMonitor {
 
     private func startTimer() {
         guard timer == nil else { return }
-        let timer = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
+        // Each tick costs a handful of cross-process accessibility calls, so it
+        // runs at a third of the hover tick rate; activation changes cover the
+        // common case where the menu bar actually shifts.
+        let timer = Timer(timeInterval: 4.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.tick()
             }
         }
-        timer.tolerance = 0.4
+        timer.tolerance = 1.0
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }

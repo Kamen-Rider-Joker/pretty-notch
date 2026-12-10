@@ -118,6 +118,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         #if DEBUG
         runDebugSnapshotIfRequested()
+        if CommandLine.arguments.contains("--hover-test") {
+            runHoverTest()
+        }
         if CommandLine.arguments.contains("--test-playback") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
                 self?.nowPlayingService.togglePlayPause()
@@ -127,6 +130,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     #if DEBUG
+    /// Exercises the hover state machine with a simulated pointer, so the
+    /// event-driven tracking can be verified without moving the user's cursor.
+    private func runHoverTest() {
+        let hot = model.layout.collapsedHotZone
+        let inside = CGPoint(x: hot.midX, y: hot.midY)
+        let outside = CGPoint(x: hot.midX, y: hot.midY + 500)
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            guard let self else { return }
+            self.notchController.debugPointerLocation = inside
+            self.notchController.debugPollPointer()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) { [weak self] in
+            guard let self else { return }
+            print("HOVER_TEST expanded=\(self.model.isExpanded)")
+            self.notchController.debugPointerLocation = outside
+            self.notchController.debugPollPointer()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.8) { [weak self] in
+            guard let self else { return }
+            print("HOVER_TEST collapsed=\(!self.model.isExpanded)")
+            NSApp.terminate(nil)
+        }
+    }
+
     private func runDebugSnapshotIfRequested() {
         // Fixtures apply with or without a snapshot path, so the panel can also
         // be watched by hand (`--demo-track`) while its animations run.
@@ -305,7 +333,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         NSApp.orderFrontStandardAboutPanel(options: [
             .applicationName: "Pretty Notch",
-            .applicationVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.1",
+            .applicationVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2",
             .credits: credits,
         ])
         NSApp.activate(ignoringOtherApps: true)

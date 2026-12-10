@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import IOKit
 
@@ -21,14 +22,59 @@ final class SystemMonitor {
     private var gpuSampler = GPUUsageSampler()
     private var networkSampler = LocalNetworkSampler()
     private var throughputSampler = NetworkThroughputSampler()
+    private var powerObservers: [NSObjectProtocol] = []
+    private var isPausedForSleep = false
 
     func start(interval: TimeInterval) {
         let clamped = max(0.5, interval)
+        installPowerObservers()
         queue.async { [weak self] in
             guard let self else { return }
             self.interval = clamped
             self.startLocked()
         }
+    }
+
+    /// A sleeping display or a sleeping Mac does not need fresh CPU numbers, and
+    /// a repeating timer would keep the process (and the CPU) awake for them.
+    private func installPowerObservers() {
+        guard powerObservers.isEmpty else { return }
+        let center = NSWorkspace.shared.notificationCenter
+        let sleepNames: [NSNotification.Name] = [
+            NSWorkspace.screensDidSleepNotification,
+            NSWorkspace.willSleepNotification,
+        ]
+        let wakeNames: [NSNotification.Name] = [
+            NSWorkspace.screensDidWakeNotification,
+            NSWorkspace.didWakeNotification,
+        ]
+
+        for name in sleepNames {
+            let observer = center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                self?.queue.async { self?.pauseForSleep() }
+            }
+            powerObservers.append(observer)
+        }
+        for name in wakeNames {
+            let observer = center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                self?.queue.async { self?.resumeFromSleep() }
+            }
+            powerObservers.append(observer)
+        }
+    }
+
+    private func pauseForSleep() {
+        guard isRunning, !isPausedForSleep else { return }
+        isPausedForSleep = true
+        timer?.setEventHandler {}
+        timer?.cancel()
+        timer = nil
+    }
+
+    private func resumeFromSleep() {
+        guard isPausedForSleep else { return }
+        isPausedForSleep = false
+        startLocked()
     }
 
     func setInterval(_ interval: TimeInterval) {
@@ -41,6 +87,11 @@ final class SystemMonitor {
     }
 
     func stop() {
+        for observer in powerObservers {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+        powerObservers.removeAll()
+
         queue.async { [weak self] in
             self?.timer?.setEventHandler {}
             self?.timer?.cancel()
@@ -137,48 +188,62 @@ private struct CPUUsageSampler {
 // MARK: - GPU
 
 /// Reads the accelerator's published utilization counters without involving Metal.
-private struct GPUUsageSampler {
+///
+/// The accelerator service is discovered once and cached: matching the IORegistry
+/// and copying the whole property dictionary on every tick was the most expensive
+/// part of a sample. Only `PerformanceStatistics` is fetched from then on.
+private final class GPUUsageSampler {
+    private var service: io_service_t = 0
+
+    deinit {
+        releaseService()
+    }
+
     func sample() -> Double? {
+        if service == 0 {
+            service = Self.firstAccelerator()
+        }
+        guard service != 0 else { return nil }
+
+        let statistics =
+            IORegistryEntryCreateCFProperty(
+                service,
+                "PerformanceStatistics" as CFString,
+                kCFAllocatorDefault,
+                0
+            )?.takeRetainedValue() as? [String: Any]
+
+        guard let statistics else {
+            // The GPU was replaced or the service went away; rediscover next tick.
+            releaseService()
+            return nil
+        }
+
+        let keys = ["Device Utilization %", "GPU Utilization %", "Renderer Utilization %"]
+        for key in keys {
+            if let number = statistics[key] as? NSNumber {
+                return min(100, max(0, number.doubleValue))
+            }
+        }
+        return nil
+    }
+
+    private func releaseService() {
+        guard service != 0 else { return }
+        IOObjectRelease(service)
+        service = 0
+    }
+
+    private static func firstAccelerator() -> io_service_t {
         var iterator: io_iterator_t = 0
         let matchResult = IOServiceGetMatchingServices(
             kIOMainPortDefault,
             IOServiceMatching("IOAccelerator"),
             &iterator
         )
-        guard matchResult == KERN_SUCCESS else { return nil }
+        guard matchResult == KERN_SUCCESS else { return 0 }
         defer { IOObjectRelease(iterator) }
-
-        var best: Double?
-
-        while true {
-            let service = IOIteratorNext(iterator)
-            guard service != 0 else { break }
-
-            var propertiesRef: Unmanaged<CFMutableDictionary>?
-            let result = IORegistryEntryCreateCFProperties(
-                service,
-                &propertiesRef,
-                kCFAllocatorDefault,
-                0
-            )
-            if result == KERN_SUCCESS,
-                let properties = propertiesRef?.takeRetainedValue() as? [String: Any],
-                let statistics = properties["PerformanceStatistics"] as? [String: Any]
-            {
-                let keys = ["Device Utilization %", "GPU Utilization %", "Renderer Utilization %"]
-                for key in keys {
-                    if let number = statistics[key] as? NSNumber {
-                        let value = min(100, max(0, number.doubleValue))
-                        best = max(best ?? 0, value)
-                        break
-                    }
-                }
-            }
-
-            IOObjectRelease(service)
-        }
-
-        return best
+        return IOIteratorNext(iterator)
     }
 }
 

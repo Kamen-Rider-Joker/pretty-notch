@@ -144,13 +144,14 @@ final class NowPlayingService: NSObject {
         scheduleRefresh(after: 0.05)
 
         // The stream is event-driven, so this timer is only a watchdog for a
-        // helper that dies or silently stops delivering updates.
-        let timer = Timer(timeInterval: 20, repeats: true) { [weak self] _ in
+        // helper that dies or silently stops delivering updates. Two minutes is
+        // once per quiet stretch, not three Perl spawns a minute while idle.
+        let timer = Timer(timeInterval: 120, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.watchdogRefresh()
             }
         }
-        timer.tolerance = 5.0
+        timer.tolerance = 30.0
         RunLoop.main.add(timer, forMode: .common)
         pollTimer = timer
     }
@@ -334,7 +335,7 @@ final class NowPlayingService: NSObject {
         // A healthy stream resets this on every delivered snapshot. If nothing
         // has arrived for a full interval, fall back to one lightweight read so
         // a stuck helper cannot leave the card stale forever.
-        guard Date().timeIntervalSince(lastAdapterEventAt) > 18 else { return }
+        guard Date().timeIntervalSince(lastAdapterEventAt) > 110 else { return }
         requestAdapterNowPlaying()
     }
 
