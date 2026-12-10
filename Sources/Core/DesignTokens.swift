@@ -16,8 +16,10 @@ enum Theme {
     static let primaryText = Color.white.opacity(0.96)
     static let secondaryText = Color.white.opacity(0.64)
     static let tertiaryText = Color.white.opacity(0.50)
-    static let cardFill = Color.white.opacity(0.052)
-    static let cardStroke = Color.white.opacity(0.075)
+    /// Cards sit on a pure black panel, so their surface has to be a clear step
+    /// lighter than the panel or the boundary disappears on an OLED display.
+    static let cardFill = Color.white.opacity(0.078)
+    static let cardStroke = Color.white.opacity(0.145)
 
     static func accent(for kind: MetricKind) -> Color {
         switch kind {

@@ -307,3 +307,40 @@ struct RingGauge: View {
         .accessibilityHidden(true)
     }
 }
+
+// MARK: - Card surface
+
+/// The one surface shared by every card in the panel: a raised slab on the pure
+/// black island, lit from the top, with a hairline edge. Cards must agree on
+/// this, or the panel reads as a patchwork of greys.
+struct CardSurface: ViewModifier {
+    var cornerRadius: CGFloat
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        content
+            .background(
+                shape
+                    .fill(Theme.cardFill)
+                    .overlay(
+                        shape.fill(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(0.055),
+                                    Color.white.opacity(0.012),
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                    )
+            )
+            .overlay(shape.stroke(Theme.cardStroke, lineWidth: 0.8))
+    }
+}
+
+extension View {
+    func cardSurface(cornerRadius: CGFloat) -> some View {
+        modifier(CardSurface(cornerRadius: cornerRadius))
+    }
+}

@@ -2,7 +2,7 @@
 
 PROJECT := PrettyNotch.xcodeproj
 SCHEME := PrettyNotch
-VERSION := 1.3
+VERSION := 1.4
 DEBUG_BUILD := build
 RELEASE_BUILD := build-release
 

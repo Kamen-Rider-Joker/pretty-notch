@@ -21,12 +21,8 @@ struct NowPlayingView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(Theme.cardStroke, lineWidth: 0.8)
-        )
+        .cardSurface(cornerRadius: 22)
         .accessibilityElement(children: .contain)
     }
 
@@ -152,18 +148,6 @@ struct NowPlayingView: View {
         .frame(height: 24)
     }
 
-    // MARK: - Surface
-
-    private var cardBackground: some View {
-        RoundedRectangle(cornerRadius: 22, style: .continuous)
-            .fill(
-                LinearGradient(
-                    colors: [Color.white.opacity(0.058), Color.white.opacity(0.020)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            )
-    }
 }
 
 // MARK: - Transport controls

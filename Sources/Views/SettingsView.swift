@@ -9,9 +9,8 @@ struct SettingsView: View {
     /// of clipping the last row or scrolling for no reason.
     var onContentHeightChange: ((CGFloat) -> Void)?
 
-    /// Cards are laid out in a grid so a row's two cards share one height, but
-    /// that height comes from the tallest card's content — never from a constant.
-    /// Hard-coded row heights used to clip the header as soon as a row grew.
+    /// Cards are laid out in two columns and each one is only as tall as its
+    /// content. Hard-coded heights used to clip the header as soon as a row grew.
     private enum Metrics {
         static let columnSpacing: CGFloat = 16
         static let rowSpacing: CGFloat = 16
@@ -42,22 +41,19 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 18) {
                 header
 
-                Grid(
-                    alignment: .topLeading,
-                    horizontalSpacing: Metrics.columnSpacing,
-                    verticalSpacing: Metrics.rowSpacing
-                ) {
-                    GridRow {
+                // Two independent columns instead of a row-locked grid: a grid
+                // forces every card in a row to the tallest card's height, which
+                // left a large dead band under the short one. Here each card is
+                // exactly as tall as its content, and the columns are balanced by
+                // which cards live in which column.
+                HStack(alignment: .top, spacing: Metrics.columnSpacing) {
+                    VStack(spacing: Metrics.rowSpacing) {
                         behaviorSection
-                        iconSection
-                    }
-
-                    GridRow {
                         musicSection
-                        lyricsSection
                     }
 
-                    GridRow {
+                    VStack(spacing: Metrics.rowSpacing) {
+                        menuBarSection
                         performanceSection
                         aboutSection
                     }
@@ -113,7 +109,7 @@ struct SettingsView: View {
     private var behaviorSection: some View {
         settingsSection(
             title: "行为",
-            subtitle: "面板在鼠标离开后自动收起。"
+            subtitle: "悬停展开方式，以及展开面板里的读数与图表。"
         ) {
             VStack(spacing: 12) {
                 toggleRow(
@@ -144,36 +140,6 @@ struct SettingsView: View {
                     selection: $model.metricChartStyle,
                     values: MetricChartStyle.allCases.map { ($0.title, $0) }
                 )
-
-                Divider()
-
-                toggleRow(
-                    title: "菜单栏拥挤时隐藏",
-                    detail: "空间不足时只保留原生刘海（需辅助功能）。",
-                    isOn: $model.hideWhenMenuBarCrowded
-                )
-
-                if model.hideWhenMenuBarCrowded && !model.accessibilityGranted {
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 10))
-                            .foregroundStyle(Theme.peach)
-                            .padding(.top, 1)
-
-                        Text("尚未授予辅助功能权限，此功能暂不生效。")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-
-                        Spacer(minLength: 8)
-
-                        Button("系统设置") {
-                            model.onOpenAccessibilitySettings?()
-                        }
-                        .buttonStyle(.link)
-                        .font(.system(size: 11))
-                    }
-                }
             }
         }
     }
@@ -267,6 +233,14 @@ struct SettingsView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                 }
+
+                Divider()
+
+                toggleRow(
+                    title: "显示歌词",
+                    detail: "仅发送歌名和歌手，在线匹配同步歌词。",
+                    isOn: $model.showLyrics
+                )
             }
         }
     }
@@ -290,25 +264,14 @@ struct SettingsView: View {
         .help("选择波形样式")
     }
 
-    private var lyricsSection: some View {
+    /// Icons plus the crowding behaviour: both are menu-bar concerns, and
+    /// pairing them keeps the tall left column filled instead of stretched.
+    private var menuBarSection: some View {
         settingsSection(
-            title: "歌词",
-            subtitle: "按歌名/歌手在线匹配同步歌词。"
-        ) {
-            toggleRow(
-                title: "显示歌词",
-                detail: "仅发送歌名和歌手到在线歌词服务。",
-                isOn: $model.showLyrics
-            )
-        }
-    }
-
-    private var iconSection: some View {
-        settingsSection(
-            title: "菜单栏图标",
+            title: "菜单栏",
             subtitle: "20 款原生 SF Symbols，选择会立即应用。"
         ) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 12) {
                 LazyVGrid(
                     columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 7),
                     spacing: 6
@@ -326,7 +289,41 @@ struct SettingsView: View {
                         model.menuBarIcon = .waveform
                     }
                 }
+
+                Divider()
+
+                toggleRow(
+                    title: "菜单栏拥挤时隐藏",
+                    detail: "空间不足时只保留原生刘海（需辅助功能）。",
+                    isOn: $model.hideWhenMenuBarCrowded
+                )
+
+                if model.hideWhenMenuBarCrowded && !model.accessibilityGranted {
+                    accessibilityWarning
+                }
             }
+        }
+    }
+
+    private var accessibilityWarning: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 10))
+                .foregroundStyle(Theme.peach)
+                .padding(.top, 1)
+
+            Text("尚未授予辅助功能权限，此功能暂不生效。")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 8)
+
+            Button("系统设置") {
+                model.onOpenAccessibilitySettings?()
+            }
+            .buttonStyle(.link)
+            .font(.system(size: 11))
         }
     }
 
@@ -425,7 +422,7 @@ struct SettingsView: View {
             content()
         }
         .padding(16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
         .background(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(cardSurface)

@@ -68,14 +68,7 @@ struct MetricCard: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Theme.cardFill)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(Theme.cardStroke, lineWidth: 0.7)
-        )
+        .cardSurface(cornerRadius: 18)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(kind.title) 使用率")
         .accessibilityValue(accessibilityValue)

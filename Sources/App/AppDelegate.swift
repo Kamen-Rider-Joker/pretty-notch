@@ -333,7 +333,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         NSApp.orderFrontStandardAboutPanel(options: [
             .applicationName: "Pretty Notch",
-            .applicationVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3",
+            .applicationVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4",
             .credits: credits,
         ])
         NSApp.activate(ignoringOtherApps: true)
