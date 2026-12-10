@@ -8,7 +8,7 @@ import AppKit
 /// frame around the rounded surface.
 struct NotchLayout: Equatable {
     static let maximumExpandedWidth: CGFloat = 660
-    static let expandedHeight: CGFloat = 396
+    static let expandedHeight: CGFloat = 376
     static let compactExpandedHeight: CGFloat = 234
 
     /// Bottom-corner radius of the compact bar. The hardware notch uses a small
