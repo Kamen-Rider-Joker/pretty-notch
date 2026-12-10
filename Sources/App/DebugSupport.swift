@@ -42,6 +42,18 @@ enum DebugSupport {
         CommandLine.arguments.contains("--quit-after-snapshot")
     }
 
+    /// Prints one line per menu-bar crowding probe so the polling cadence and
+    /// its suspension across display sleep can be checked from the console.
+    static var wantsTickLog: Bool {
+        CommandLine.arguments.contains("--log-ticks")
+    }
+
+    /// Replays the display sleep/wake notifications in-process, so the suspend
+    /// path can be verified without blanking the user's screen.
+    static var wantsSleepCycle: Bool {
+        CommandLine.arguments.contains("--sleep-cycle")
+    }
+
     /// Forces dark appearance for a snapshot so the dark palette can be reviewed
     /// without flipping the whole system appearance.
     static var wantsDarkSnapshot: Bool {

@@ -121,6 +121,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if CommandLine.arguments.contains("--hover-test") {
             runHoverTest()
         }
+        if DebugSupport.wantsSleepCycle {
+            runSleepCycle()
+        }
         if CommandLine.arguments.contains("--test-playback") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
                 self?.nowPlayingService.togglePlayPause()
@@ -151,6 +154,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.8) { [weak self] in
             guard let self else { return }
             print("HOVER_TEST collapsed=\(!self.model.isExpanded)")
+            NSApp.terminate(nil)
+        }
+    }
+
+    /// Posts the same notifications the system sends when the display sleeps and
+    /// wakes, so the suspend/resume path can be exercised without turning the
+    /// user's screen off.
+    private func runSleepCycle() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 14) {
+            print("SLEEP_CYCLE sleep t=\(String(format: "%.2f", ProcessInfo.processInfo.systemUptime))")
+            NSWorkspace.shared.notificationCenter.post(
+                name: NSWorkspace.screensDidSleepNotification,
+                object: nil
+            )
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 26) {
+            print("SLEEP_CYCLE wake t=\(String(format: "%.2f", ProcessInfo.processInfo.systemUptime))")
+            NSWorkspace.shared.notificationCenter.post(
+                name: NSWorkspace.screensDidWakeNotification,
+                object: nil
+            )
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 40) {
+            print("SLEEP_CYCLE done")
             NSApp.terminate(nil)
         }
     }
@@ -333,7 +360,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         NSApp.orderFrontStandardAboutPanel(options: [
             .applicationName: "Pretty Notch",
-            .applicationVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4",
+            .applicationVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.5",
             .credits: credits,
         ])
         NSApp.activate(ignoringOtherApps: true)

@@ -23,11 +23,21 @@ final class MenuBarSpaceMonitor {
     )
     private var timer: Timer?
     private var activationObserver: NSObjectProtocol?
+    private var powerObservers: [NSObjectProtocol] = []
     private var enabled = true
     private var isStarted = false
+    private var isAsleep = false
     private var isQuerying = false
     private var lastCrowded = false
     private var lastTrusted: Bool?
+
+    /// Every tick is a handful of cross-process accessibility reads — the most
+    /// expensive thing this app does while idle — and the menu bar only shifts
+    /// when an app changes or a status item appears. Ten seconds plus the
+    /// activation tick below covers both at half the idle cost of the old
+    /// 4.5 s cadence; the only price is noticing a pure status-item change
+    /// within ten seconds instead of five.
+    private static let pollInterval: TimeInterval = 10
 
     func start() {
         guard !isStarted else { return }
@@ -45,19 +55,26 @@ final class MenuBarSpaceMonitor {
         ) { [weak self] _ in
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 180_000_000)
-                guard let self, self.isStarted, self.enabled else { return }
+                guard let self, self.isStarted, self.enabled, !self.isAsleep else { return }
                 self.tick()
             }
         }
+
+        installPowerObservers()
     }
 
     func stop() {
         isStarted = false
+        isAsleep = false
         stopTimer()
         if let activationObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(activationObserver)
             self.activationObserver = nil
         }
+        for observer in powerObservers {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+        powerObservers.removeAll()
     }
 
     func setEnabled(_ isEnabled: Bool) {
@@ -75,16 +92,13 @@ final class MenuBarSpaceMonitor {
     }
 
     private func startTimer() {
-        guard timer == nil else { return }
-        // Each tick costs a handful of cross-process accessibility calls, so it
-        // runs at a third of the hover tick rate; activation changes cover the
-        // common case where the menu bar actually shifts.
-        let timer = Timer(timeInterval: 4.5, repeats: true) { [weak self] _ in
+        guard timer == nil, !isAsleep else { return }
+        let timer = Timer(timeInterval: Self.pollInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.tick()
             }
         }
-        timer.tolerance = 1.0
+        timer.tolerance = 2.0
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
@@ -92,6 +106,58 @@ final class MenuBarSpaceMonitor {
     private func stopTimer() {
         timer?.invalidate()
         timer = nil
+    }
+
+    // MARK: - Sleep
+
+    /// With the display asleep there is no menu bar to collide with, and every
+    /// tick would wake both this process and the accessibility server for
+    /// nothing. The metric sampler already suspends itself on the same
+    /// notifications; this monitor has to follow it.
+    private func installPowerObservers() {
+        guard powerObservers.isEmpty else { return }
+        let center = NSWorkspace.shared.notificationCenter
+        let sleeping: [NSNotification.Name] = [
+            NSWorkspace.screensDidSleepNotification,
+            NSWorkspace.willSleepNotification,
+        ]
+        let waking: [NSNotification.Name] = [
+            NSWorkspace.screensDidWakeNotification,
+            NSWorkspace.didWakeNotification,
+        ]
+
+        for name in sleeping {
+            let observer = center.addObserver(forName: name, object: nil, queue: .main) {
+                [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.suspendForSleep()
+                }
+            }
+            powerObservers.append(observer)
+        }
+        for name in waking {
+            let observer = center.addObserver(forName: name, object: nil, queue: .main) {
+                [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.resumeFromSleep()
+                }
+            }
+            powerObservers.append(observer)
+        }
+    }
+
+    private func suspendForSleep() {
+        guard isStarted, !isAsleep else { return }
+        isAsleep = true
+        stopTimer()
+    }
+
+    private func resumeFromSleep() {
+        guard isStarted, isAsleep else { return }
+        isAsleep = false
+        guard enabled else { return }
+        startTimer()
+        tick()
     }
 
     func requestAccessibility() {
@@ -105,6 +171,12 @@ final class MenuBarSpaceMonitor {
     // MARK: - Sampling
 
     private func tick() {
+        #if DEBUG
+        if DebugSupport.wantsTickLog {
+            print("TICK crowded-check t=\(String(format: "%.2f", ProcessInfo.processInfo.systemUptime))")
+        }
+        #endif
+
         let trusted = AXIsProcessTrusted()
         if trusted != lastTrusted {
             lastTrusted = trusted
