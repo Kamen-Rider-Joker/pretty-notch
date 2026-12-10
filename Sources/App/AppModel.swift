@@ -144,6 +144,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var reduceMotion: Bool
     @Published private(set) var reduceTransparency: Bool
     @Published var isExpanded = false
+    /// The track shown in the transient "new song" tab under the notch.
+    @Published private(set) var peekingTrack: NowPlayingTrack?
     @Published var layout: NotchLayout
 
     // MARK: - Dependencies
@@ -226,6 +228,15 @@ final class AppModel: ObservableObject {
 
     func updateNowPlaying(_ track: NowPlayingTrack?) {
         self.track = track
+    }
+
+    /// Shows the transient "new song" tab under the notch.
+    func beginPeek(_ track: NowPlayingTrack) {
+        peekingTrack = track
+    }
+
+    func endPeek() {
+        peekingTrack = nil
     }
 
     func updateInputMethod(_ method: InputMethod?) {

@@ -69,6 +69,16 @@ struct NotchRootView: View {
                     y: barHeight / 2
                 )
 
+            if let track = model.peekingTrack, !model.isExpanded {
+                peekBar(track, width: barWidth)
+                    .frame(width: max(0, barWidth - 24), height: 30)
+                    .position(
+                        x: proxy.size.width / 2,
+                        y: proxy.size.height - 19
+                    )
+                    .transition(.opacity)
+            }
+
             if model.isExpanded {
                 ExpandedPanelView(model: model)
                     .frame(
@@ -85,6 +95,28 @@ struct NotchRootView: View {
         .mask(shape.fill(Color.white))
         .animation(contentAnimation, value: model.isExpanded)
         .animation(contentAnimation, value: model.track == nil)
+        .animation(contentAnimation, value: model.peekingTrack?.id)
+    }
+
+    /// One line announcing the track that just started, revealed when the neck
+    /// unfurls. It rides the bottom edge, so it appears to slide out of the notch.
+    private func peekBar(_ track: NowPlayingTrack, width: CGFloat) -> some View {
+        HStack(spacing: 7) {
+            Text(track.title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Theme.primaryText)
+                .lineLimit(1)
+
+            if !track.artist.isEmpty {
+                Text(track.artist)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Theme.tertiaryText)
+                    .lineLimit(1)
+            }
+        }
+        .frame(maxWidth: width, alignment: .center)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("正在播放 \(track.title)，\(track.artist)")
     }
 
     /// The compact tab keeps a subtle shoulder so it never meets the screen edge

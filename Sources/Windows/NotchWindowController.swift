@@ -42,11 +42,20 @@ final class NotchWindowController: NSObject {
     private var pendingCrowdingShouldHide: Bool?
     private var targetExpanded = false
     private var hasStarted = false
+    private var peekTask: Task<Void, Never>?
 
     #if DEBUG
     /// Snapshot automation needs the panel to stay open while the image is
     /// written, which no longer has a user-facing "pin" to lean on.
     var debugHoldExpansion = false
+
+    /// Holds the track peek open so a snapshot can capture it.
+    func debugShowPeek(_ track: NowPlayingTrack) {
+        model.beginPeek(track)
+        targetWindowSize = layout.peekWindowSize
+        isAnimatingExpansion = true
+        startFrameAnimation()
+    }
     #endif
 
     init(model: AppModel) {
@@ -111,6 +120,48 @@ final class NotchWindowController: NSObject {
         panel.orderOut(nil)
     }
 
+    // MARK: - Track peek
+
+    /// Unfurls the neck just enough to announce a new track, then tucks it away
+    /// again. Hovering the notch or opening the panel wins over the peek.
+    func peek(_ track: NowPlayingTrack) {
+        guard !targetExpanded, !model.isExpanded, !isCrowdingHiding else { return }
+        guard !layout.collapsedHotZone.contains(NSEvent.mouseLocation) else { return }
+
+        model.beginPeek(track)
+        targetWindowSize = layout.peekWindowSize
+        isAnimatingExpansion = true
+        startFrameAnimation()
+        schedulePeekEnd()
+    }
+
+    private func schedulePeekEnd() {
+        peekTask?.cancel()
+        peekTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 2_600_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.endPeek()
+        }
+    }
+
+    private func endPeek() {
+        guard model.peekingTrack != nil else { return }
+        cancelPeek()
+        guard !targetExpanded else { return }
+
+        targetWindowSize = layout.collapsedWindowSize
+        isAnimatingExpansion = false
+        startFrameAnimation()
+    }
+
+    /// Drops the peek state without touching the window size, so it can hand
+    /// straight over to a full expansion.
+    private func cancelPeek() {
+        peekTask?.cancel()
+        peekTask = nil
+        model.endPeek()
+    }
+
     // MARK: - Expansion
 
     /// Expands from the menu bar, where the pointer never crosses the hot zone.
@@ -123,6 +174,7 @@ final class NotchWindowController: NSObject {
         hoveredSince = nil
         suppressHoverUntilPointerExit = false
         guard !targetExpanded else { return }
+        cancelPeek()
 
         cancelCrowdingDecision()
         isCrowdingHiding = false
@@ -144,6 +196,7 @@ final class NotchWindowController: NSObject {
         }
         guard targetExpanded || currentWindowSize != layout.collapsedWindowSize else { return }
 
+        cancelPeek()
         targetExpanded = false
         awaitsPointerEntry = false
         model.isExpanded = false
@@ -162,6 +215,7 @@ final class NotchWindowController: NSObject {
             return
         }
 
+        cancelPeek()
         targetExpanded = false
         awaitsPointerEntry = false
         model.isExpanded = false
@@ -343,7 +397,7 @@ final class NotchWindowController: NSObject {
         let target =
             targetExpanded
             ? layout.expandedWindowSize(showingNowPlaying: model.track != nil)
-            : layout.collapsedWindowSize
+            : (model.peekingTrack != nil ? layout.peekWindowSize : layout.collapsedWindowSize)
 
         guard !model.reduceMotion else {
             currentWindowSize = target

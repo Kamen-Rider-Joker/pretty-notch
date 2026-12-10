@@ -26,6 +26,10 @@ enum DebugSupport {
         CommandLine.arguments.contains("--expanded")
     }
 
+    static var wantsPeekSnapshot: Bool {
+        CommandLine.arguments.contains("--peek")
+    }
+
     static var wantsDemoTrack: Bool {
         CommandLine.arguments.contains("--demo-track")
     }
@@ -42,6 +46,24 @@ enum DebugSupport {
     /// without flipping the whole system appearance.
     static var wantsDarkSnapshot: Bool {
         CommandLine.arguments.contains("--dark")
+    }
+
+    /// A second fixture, used to exercise the new-track peek without a player.
+    static func makeSecondDemoTrack() -> NowPlayingTrack {
+        NowPlayingTrack(
+            id: "pretty-notch-demo-track-2",
+            title: "Afterglow",
+            artist: "Aurora Lane",
+            album: "Neon Horizon",
+            duration: 203,
+            elapsedAtReference: 4,
+            referenceDate: Date(),
+            playbackRate: 1,
+            artwork: makeDemoArtwork(),
+            tint: NSColor(srgbRed: 0.55, green: 0.62, blue: 0.98, alpha: 1),
+            sourceBundleID: "com.apple.Music",
+            sourceName: "Music"
+        )
     }
 
     static func makeDemoTrack() -> NowPlayingTrack {

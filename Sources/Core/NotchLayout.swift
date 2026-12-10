@@ -9,6 +9,9 @@ import AppKit
 struct NotchLayout: Equatable {
     static let maximumExpandedWidth: CGFloat = 660
     static let expandedHeight: CGFloat = 376
+
+    /// How far the compact bar unfurls below the notch to announce a new track.
+    static let peekExtraHeight: CGFloat = 34
     static let compactExpandedHeight: CGFloat = 234
 
     /// Bottom-corner radius of the compact bar. The hardware notch uses a small
@@ -45,6 +48,15 @@ struct NotchLayout: Equatable {
 
     var collapsedWindowSize: CGSize {
         collapsedVisibleSize
+    }
+
+    /// A one-line announcement: the same width as the compact bar, one row taller,
+    /// so the wings never move and the island just drops a tab under the notch.
+    var peekWindowSize: CGSize {
+        CGSize(
+            width: collapsedVisibleSize.width,
+            height: collapsedVisibleSize.height + Self.peekExtraHeight
+        )
     }
 
     /// The width the compact bar retracts to when the menu bar is full: just the

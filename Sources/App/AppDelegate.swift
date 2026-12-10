@@ -18,6 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBarController: MenuBarController!
     private var settingsWindowController: SettingsWindowController?
     private var cancellables: Set<AnyCancellable> = []
+    /// Last track id announced with a peek, so the first one after launch stays quiet.
+    private var lastAnnouncedTrackID: String?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         #if DEBUG
@@ -89,7 +91,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.$track
             .removeDuplicates { $0?.id == $1?.id }
             .sink { [weak self] track in
-                self?.refreshLyrics(for: track)
+                guard let self else { return }
+                self.refreshLyrics(for: track)
+
+                // Announce a *change* of track, never the first one after launch.
+                let previous = self.lastAnnouncedTrackID
+                self.lastAnnouncedTrackID = track?.id
+                if let track, let previous, previous != track.id {
+                    self.notchController.peek(track)
+                }
             }
             .store(in: &cancellables)
 
@@ -129,6 +139,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if DebugSupport.wantsExpandedSnapshot {
             notchController.debugHoldExpansion = true
             notchController.expand()
+        }
+        if CommandLine.arguments.contains("--demo-next") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                self?.model.updateNowPlaying(DebugSupport.makeSecondDemoTrack())
+            }
+        }
+        if DebugSupport.wantsPeekSnapshot {
+            // After the launch-time occlusion pass, which would otherwise bloom
+            // the window back to its collapsed size.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                guard let self, let track = self.model.track else { return }
+                self.notchController.debugShowPeek(track)
+            }
         }
 
         let notchSnapshotPath = DebugSupport.snapshotPath
