@@ -128,6 +128,13 @@ final class AppModel: ObservableObject {
         }
     }
 
+    @Published var metricChartStyle: MetricChartStyle {
+        didSet {
+            guard oldValue != metricChartStyle else { return }
+            defaults.set(metricChartStyle.rawValue, forKey: Keys.metricChartStyle)
+        }
+    }
+
     // MARK: - Observable state
 
     @Published private(set) var metrics: SystemMetrics
@@ -179,6 +186,7 @@ final class AppModel: ObservableObject {
         static let hideWhenMenuBarCrowded = "hideWhenMenuBarCrowded"
         static let showLyrics = "showLyrics"
         static let waveformStyle = "waveformStyle"
+        static let metricChartStyle = "metricChartStyle"
     }
 
     init() {
@@ -194,6 +202,8 @@ final class AppModel: ObservableObject {
         hideWhenMenuBarCrowded = defaults.object(forKey: Keys.hideWhenMenuBarCrowded) as? Bool ?? true
         showLyrics = defaults.object(forKey: Keys.showLyrics) as? Bool ?? true
         waveformStyle = WaveformStyle(rawValue: defaults.string(forKey: Keys.waveformStyle) ?? "") ?? .bars
+        metricChartStyle =
+            MetricChartStyle(rawValue: defaults.string(forKey: Keys.metricChartStyle) ?? "") ?? .line
         layout = NotchLayout.current()
         metrics = SystemMetrics.placeholder(memoryTotalBytes: hardware.memoryBytes)
         reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion

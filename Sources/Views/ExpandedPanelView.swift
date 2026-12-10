@@ -114,19 +114,22 @@ struct ExpandedPanelView: View {
                 kind: .cpu,
                 value: model.metrics.cpuUsage,
                 detail: cpuDetail,
-                history: model.cpuHistory
+                history: model.cpuHistory,
+                chartStyle: model.metricChartStyle
             )
             MetricCard(
                 kind: .gpu,
                 value: model.metrics.gpuUsage,
                 detail: gpuDetail,
-                history: model.gpuHistory
+                history: model.gpuHistory,
+                chartStyle: model.metricChartStyle
             )
             MetricCard(
                 kind: .memory,
                 value: model.metrics.memoryUsage,
                 detail: memoryDetail,
-                history: model.memoryHistory
+                history: model.memoryHistory,
+                chartStyle: model.metricChartStyle
             )
         }
     }

@@ -138,6 +138,15 @@ struct SettingsView: View {
 
                 Divider()
 
+                segmentedChoiceRow(
+                    title: "趋势图样式",
+                    detail: "展开面板里 CPU / GPU / 内存 卡片的可视化方式：趋势折线，或按占用比例的环形。",
+                    selection: $model.metricChartStyle,
+                    values: MetricChartStyle.allCases.map { ($0.title, $0) }
+                )
+
+                Divider()
+
                 toggleRow(
                     title: "菜单栏拥挤时隐藏",
                     detail: "空间不足时只保留原生刘海（需辅助功能）。",
@@ -375,6 +384,7 @@ struct SettingsView: View {
                         model.hoverToExpand = true
                         model.hoverDelay = .balanced
                         model.refreshRate = .balanced
+                        model.metricChartStyle = .line
                         model.hideWhenMenuBarCrowded = true
                     }
                     .buttonStyle(.link)

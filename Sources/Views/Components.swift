@@ -274,3 +274,36 @@ enum TrackTimeFormatter {
         return String(format: "%d:%02d", total / 60, total % 60)
     }
 }
+
+/// A donut gauge for a single 0–100 reading.
+///
+/// Drawn with SwiftUI shapes rather than Core Animation: it only exists while the
+/// panel is open and repaints at the sampling cadence, not per frame.
+struct RingGauge: View {
+    let value: Double?
+    let accent: Color
+    var lineWidth: CGFloat = 5.5
+
+    private var fraction: CGFloat {
+        guard let value else { return 0 }
+        return CGFloat(min(max(value, 0), 100) / 100)
+    }
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(accent.opacity(0.16), lineWidth: lineWidth)
+
+            Circle()
+                .trim(from: 0, to: fraction)
+                .stroke(
+                    accent,
+                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
+                )
+                .rotationEffect(.degrees(-90))
+                .animation(.easeOut(duration: 0.55), value: fraction)
+        }
+        .padding(lineWidth / 2)
+        .accessibilityHidden(true)
+    }
+}

@@ -1,11 +1,13 @@
 import SwiftUI
 
-/// One compact live metric with a numeric readout and a 32-sample trend line.
+/// One compact live metric with a numeric readout and either a 32-sample trend
+/// line or a fill ring, depending on the user's preference.
 struct MetricCard: View {
     let kind: MetricKind
     let value: Double?
     let detail: String
     let history: [Double]
+    var chartStyle: MetricChartStyle = .line
 
     private var displayValue: String {
         guard let value else { return "—" }
@@ -36,22 +38,33 @@ struct MetricCard: View {
 
             Spacer(minLength: 3)
 
-            HStack(alignment: .firstTextBaseline, spacing: 1) {
-                Text(displayValue)
-                    .font(.system(size: 26, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(Theme.primaryText)
-                if value != nil {
-                    Text("%")
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
-                        .foregroundStyle(Theme.secondaryText)
+            HStack(alignment: .center, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 1) {
+                    Text(displayValue)
+                        .font(.system(size: 26, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.primaryText)
+                    if value != nil {
+                        Text("%")
+                            .font(.system(size: 11, weight: .medium, design: .rounded))
+                            .foregroundStyle(Theme.secondaryText)
+                    }
+                }
+
+                Spacer(minLength: 2)
+
+                if chartStyle == .ring {
+                    RingGauge(value: value, accent: kind.accent, lineWidth: 6)
+                        .frame(width: 52, height: 52)
                 }
             }
 
-            Spacer(minLength: 2)
+            if chartStyle == .line {
+                Spacer(minLength: 2)
 
-            Sparkline(values: history, accent: kind.accent)
-                .frame(height: 20)
+                Sparkline(values: history, accent: kind.accent)
+                    .frame(height: 20)
+            }
         }
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
