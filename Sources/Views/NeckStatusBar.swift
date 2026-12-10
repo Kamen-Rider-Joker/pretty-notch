@@ -23,7 +23,7 @@ struct NeckStatusBar: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            cpuGpuPair
+            leftWing
                 .frame(width: max(0, wingWidth - Wings.inset), alignment: .leading)
                 .padding(.leading, Wings.inset)
                 .accessibilityElement(children: .ignore)
@@ -42,6 +42,27 @@ struct NeckStatusBar: View {
         }
         .frame(width: max(0, width), height: max(model.layout.notchHeight, 34))
         .accessibilityElement(children: .contain)
+    }
+
+    // MARK: - Left wing
+
+    /// Collapsed, the left wing leads with the album cover, so the always-visible
+    /// strip answers "what is playing" without opening the panel. Expanded, the
+    /// card already shows a large cover and the wing goes back to numerals.
+    @ViewBuilder
+    private var leftWing: some View {
+        if let track = model.track, !model.isExpanded {
+            HStack(spacing: 6) {
+                ArtworkView(
+                    image: track.artwork,
+                    tint: Color(artworkTint: track.tint),
+                    size: 20
+                )
+                cpuGpuPair(showsDots: false, tintsValues: true)
+            }
+        } else {
+            cpuGpuPair(showsDots: true, tintsValues: false)
+        }
     }
 
     // MARK: - Right wing
@@ -94,36 +115,61 @@ struct NeckStatusBar: View {
     /// One reading: a colour dot, the number at 12 pt, and its unit smaller and
     /// dimmer. Units must not compete with the numbers — "K/s" set at 12 pt made
     /// the download row look bigger than the memory row right above it.
-    private func metricRow(color: Color, value: String, unit: String = "") -> some View {
-        HStack(spacing: 4) {
-            Circle()
-                .fill(color)
-                .frame(width: 4, height: 4)
+    private func metricRow(
+        color: Color,
+        value: String,
+        unit: String = "",
+        showsDot: Bool = true,
+        tintsValue: Bool = false
+    ) -> some View {
+        // The wing is only ~55 pt wide next to a cover, so the dot and its gap
+        // shave a point each: enough for two digits and a unit to breathe.
+        HStack(spacing: 3) {
+            if showsDot {
+                Circle()
+                    .fill(color)
+                    .frame(width: 3, height: 3)
+            }
 
             HStack(alignment: .firstTextBaseline, spacing: 0.5) {
                 Text(value)
                     .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(tintsValue ? color : Theme.primaryText)
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
 
                 if !unit.isEmpty {
                     Text(unit)
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(Theme.secondaryText)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                 }
             }
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
         }
     }
 
     /// CPU and GPU stacked as two short rows rather than squeezed into one
     /// "11%/56%" token. Each reading keeps its own colour dot, so the pair stays
     /// readable at wing width even when both numbers are three digits.
-    private var cpuGpuPair: some View {
+    private func cpuGpuPair(showsDots: Bool = true, tintsValues: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            metricRow(color: Theme.mint, value: cpuValue, unit: cpuUnit)
+            metricRow(
+                color: Theme.mint,
+                value: cpuValue,
+                unit: cpuUnit,
+                showsDot: showsDots,
+                tintsValue: tintsValues
+            )
             if !gpuValue.isEmpty {
-                metricRow(color: Theme.periwinkle, value: gpuValue, unit: gpuUnit)
+                metricRow(
+                    color: Theme.periwinkle,
+                    value: gpuValue,
+                    unit: gpuUnit,
+                    showsDot: showsDots,
+                    tintsValue: tintsValues
+                )
             }
         }
     }
