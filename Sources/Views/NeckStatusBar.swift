@@ -2,23 +2,30 @@ import SwiftUI
 
 /// The always-visible strip along the top of the island.
 ///
-/// Left: CPU and GPU load as two rows. Right: memory plus the reading chosen in
-/// settings, or a live waveform while music plays. The strip keeps showing while
-/// the panel is expanded, so the four numbers stay put instead of vanishing.
-/// The bars are animated by Core Animation, so the always-visible collapsed
-/// state costs no per-frame SwiftUI work.
+/// Idle: CPU and GPU on the left, memory plus the reading chosen in settings on
+/// the right. While a track plays the strip becomes "now playing": the left wing
+/// is the album cover and the right wing is the waveform. The strip keeps showing
+/// while the panel is expanded, where it goes back to the four numbers on both
+/// sides. The bars are animated by Core Animation, so the always-visible
+/// collapsed state costs no per-frame SwiftUI work.
 struct NeckStatusBar: View {
     @ObservedObject var model: AppModel
     let width: CGFloat
 
     private enum Wings {
-        /// The outermost edge of each wing. 12 pt leaves just enough room for the
-        /// "11%" and "118K/s" rows without widening the island.
+        /// The outermost edge of each wing. 12 pt keeps the rows off the island's
+        /// rounded shoulders.
         static let inset: CGFloat = 12
     }
 
     private var wingWidth: CGFloat {
         max(0, (width - model.layout.notchWidth) / 2)
+    }
+
+    /// Collapsed playback hands the left wing to the album cover. Expanded, the
+    /// card already shows a large cover, so the wing goes back to the numbers.
+    private var showsArtwork: Bool {
+        model.track != nil && !model.isExpanded
     }
 
     var body: some View {
@@ -29,6 +36,7 @@ struct NeckStatusBar: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("CPU 与 GPU 使用率")
                 .accessibilityValue(gpuText.map { "\(cpuText)，\($0)" } ?? cpuText)
+                .accessibilityHidden(showsArtwork)
 
             Spacer(minLength: 0)
                 .frame(width: model.layout.notchWidth)
@@ -44,36 +52,25 @@ struct NeckStatusBar: View {
         .accessibilityElement(children: .contain)
     }
 
-    // MARK: - Left wing
+    // MARK: - Wings
 
-    /// Collapsed, the left wing leads with the album cover, so the always-visible
-    /// strip answers "what is playing" without opening the panel. Expanded, the
-    /// card already shows a large cover and the wing goes back to numerals.
     @ViewBuilder
     private var leftWing: some View {
-        if let track = model.track, !model.isExpanded {
-            HStack(spacing: 6) {
-                ArtworkView(
-                    image: track.artwork,
-                    tint: Color(artworkTint: track.tint),
-                    size: 20
-                )
-                cpuGpuPair(showsDots: false, tintsValues: true)
-            }
+        if let track = model.track, showsArtwork {
+            ArtworkView(
+                image: track.artwork,
+                tint: Color(artworkTint: track.tint),
+                size: 24
+            )
         } else {
-            cpuGpuPair(showsDots: true, tintsValues: false)
+            cpuGpuPair
         }
     }
 
-    // MARK: - Right wing
-
     /// Music takes over the whole right wing: while a track is loaded the two
-    /// metric rows give way to a single centred waveform, so the strip reads as
-    /// "CPU/GPU · now playing" instead of four competing numbers.
+    /// metric rows give way to a single centred waveform.
     @ViewBuilder
     private var rightWing: some View {
-        // Expanded, the panel is already a full data view: keep the numbers
-        // instead of replacing them with the waveform the card itself shows.
         if let track = model.track, !model.isExpanded {
             waveform(track)
         } else {
@@ -115,26 +112,15 @@ struct NeckStatusBar: View {
     /// One reading: a colour dot, the number at 12 pt, and its unit smaller and
     /// dimmer. Units must not compete with the numbers — "K/s" set at 12 pt made
     /// the download row look bigger than the memory row right above it.
-    private func metricRow(
-        color: Color,
-        value: String,
-        unit: String = "",
-        showsDot: Bool = true,
-        tintsValue: Bool = false
-    ) -> some View {
-        // The wing is only ~55 pt wide next to a cover, so the dot and its gap
-        // shave a point each: enough for two digits and a unit to breathe.
-        HStack(spacing: 3) {
-            if showsDot {
-                Circle()
-                    .fill(color)
-                    .frame(width: 3, height: 3)
-            }
+    private func metricRow(color: Color, value: String, unit: String = "") -> some View {
+        HStack(spacing: 4) {
+            Circle()
+                .fill(color)
+                .frame(width: 4, height: 4)
 
             HStack(alignment: .firstTextBaseline, spacing: 0.5) {
                 Text(value)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(tintsValue ? color : Theme.primaryText)
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
@@ -153,23 +139,11 @@ struct NeckStatusBar: View {
     /// CPU and GPU stacked as two short rows rather than squeezed into one
     /// "11%/56%" token. Each reading keeps its own colour dot, so the pair stays
     /// readable at wing width even when both numbers are three digits.
-    private func cpuGpuPair(showsDots: Bool = true, tintsValues: Bool = false) -> some View {
+    private var cpuGpuPair: some View {
         VStack(alignment: .leading, spacing: 1) {
-            metricRow(
-                color: Theme.mint,
-                value: cpuValue,
-                unit: cpuUnit,
-                showsDot: showsDots,
-                tintsValue: tintsValues
-            )
+            metricRow(color: Theme.mint, value: cpuValue, unit: cpuUnit)
             if !gpuValue.isEmpty {
-                metricRow(
-                    color: Theme.periwinkle,
-                    value: gpuValue,
-                    unit: gpuUnit,
-                    showsDot: showsDots,
-                    tintsValue: tintsValues
-                )
+                metricRow(color: Theme.periwinkle, value: gpuValue, unit: gpuUnit)
             }
         }
     }
