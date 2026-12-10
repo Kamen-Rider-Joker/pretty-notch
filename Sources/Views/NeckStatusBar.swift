@@ -57,11 +57,21 @@ struct NeckStatusBar: View {
     @ViewBuilder
     private var leftWing: some View {
         if let track = model.track, showsArtwork {
-            ArtworkView(
-                image: track.artwork,
-                tint: Color(artworkTint: track.tint),
-                size: 24
-            )
+            if let artwork = track.artwork {
+                SpinningArtworkView(
+                    image: artwork,
+                    size: 24,
+                    isPlaying: track.isPlaying && !model.reduceMotion
+                )
+                .frame(width: 24, height: 24)
+            } else {
+                ArtworkView(
+                    image: nil,
+                    tint: Color(artworkTint: track.tint),
+                    size: 24,
+                    circular: true
+                )
+            }
         } else {
             cpuGpuPair
         }

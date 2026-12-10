@@ -112,6 +112,7 @@ struct ArtworkView: View {
     let image: NSImage?
     let tint: Color
     let size: CGFloat
+    var circular = false
 
     var body: some View {
         ZStack {
@@ -131,20 +132,137 @@ struct ArtworkView: View {
             }
         }
         .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: size * 0.2, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: size * 0.2, style: .continuous)
-                .stroke(Color.white.opacity(0.14), lineWidth: 0.8)
-        )
+        .clipShape(clipShape)
+        .overlay(clipShape.stroke(Color.white.opacity(0.14), lineWidth: 0.8))
         .overlay(
             LinearGradient(
                 colors: [.clear, .black.opacity(0.22)],
                 startPoint: .center,
                 endPoint: .bottom
             )
-            .clipShape(RoundedRectangle(cornerRadius: size * 0.2, style: .continuous))
+            .clipShape(clipShape)
         )
         .accessibilityHidden(true)
+    }
+
+    private var clipShape: AnyShape {
+        circular
+            ? AnyShape(Circle())
+            : AnyShape(RoundedRectangle(cornerRadius: size * 0.2, style: .continuous))
+    }
+}
+
+/// A circular album tile that turns like a record while the track plays.
+///
+/// The rotation is a Core Animation on the layer, so a spinning cover costs the
+/// app nothing per frame. Pausing freezes the layer at its current angle instead
+/// of snapping back to the start of the turn.
+struct SpinningArtworkView: NSViewRepresentable {
+    let image: NSImage
+    let size: CGFloat
+    let isPlaying: Bool
+
+    func makeNSView(context: Context) -> SpinningArtworkNSView {
+        SpinningArtworkNSView()
+    }
+
+    func updateNSView(_ nsView: SpinningArtworkNSView, context: Context) {
+        nsView.configure(image: image, size: size, isPlaying: isPlaying)
+    }
+}
+
+final class SpinningArtworkNSView: NSView {
+    /// One full turn per 16 s: fast enough to read as motion, slow enough to stay
+    /// calm in the corner of the eye.
+    private static let turnDuration: CFTimeInterval = 16
+
+    private let disk = CALayer()
+    private let rim = CAShapeLayer()
+    private var configuredImage: NSImage?
+    private var configuredSize: CGFloat = 0
+    private var isSpinning = false
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.masksToBounds = false
+
+        disk.masksToBounds = true
+        disk.contentsGravity = .resizeAspectFill
+        layer?.addSublayer(disk)
+
+        rim.fillColor = NSColor.clear.cgColor
+        rim.strokeColor = NSColor.white.withAlphaComponent(0.16).cgColor
+        rim.lineWidth = 0.8
+        layer?.addSublayer(rim)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("SpinningArtworkNSView is created in code only")
+    }
+
+    func configure(image: NSImage, size: CGFloat, isPlaying: Bool) {
+        if configuredImage !== image {
+            configuredImage = image
+            disk.contents = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        }
+        if configuredSize != size {
+            configuredSize = size
+            needsLayout = true
+        }
+        if isPlaying != isSpinning {
+            isSpinning = isPlaying
+            updateSpin()
+        }
+    }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: configuredSize, height: configuredSize)
+    }
+
+    override func layout() {
+        super.layout()
+        guard bounds.width > 1, bounds.height > 1 else { return }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        disk.frame = bounds
+        disk.cornerRadius = bounds.width / 2
+        rim.frame = bounds
+        rim.path = CGPath(ellipseIn: bounds.insetBy(dx: 0.4, dy: 0.4), transform: nil)
+        CATransaction.commit()
+    }
+
+    private func updateSpin() {
+        if isSpinning {
+            if disk.animation(forKey: "spin") == nil {
+                let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+                spin.fromValue = 0
+                spin.toValue = 2 * Double.pi
+                spin.duration = Self.turnDuration
+                spin.repeatCount = .infinity
+                spin.isRemovedOnCompletion = false
+                disk.add(spin, forKey: "spin")
+            }
+            resume(disk)
+        } else {
+            pause(disk)
+        }
+    }
+
+    private func pause(_ layer: CALayer) {
+        let pausedTime = layer.convertTime(CACurrentMediaTime(), from: nil)
+        layer.speed = 0
+        layer.timeOffset = pausedTime
+    }
+
+    private func resume(_ layer: CALayer) {
+        let pausedTime = layer.timeOffset
+        layer.speed = 1
+        layer.timeOffset = 0
+        layer.beginTime = 0
+        layer.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) - pausedTime
     }
 }
 
