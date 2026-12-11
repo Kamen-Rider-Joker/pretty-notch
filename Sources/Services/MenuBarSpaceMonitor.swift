@@ -37,6 +37,10 @@ final class MenuBarSpaceMonitor {
     private var isAsleep = false
     private var isQuerying = false
     private var lastCrowded = false
+    /// The app the system last reported as active. A menu bar owned by anything
+    /// else is a reading taken mid-switch, and acting on it is what made the
+    /// island retract and then come straight back.
+    private var activeApplicationPID: pid_t?
     private var lastTrusted: Bool?
     private var lastSpace: String?
 
@@ -88,6 +92,8 @@ final class MenuBarSpaceMonitor {
         guard !isStarted else { return }
         isStarted = true
 
+        activeApplicationPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+
         if enabled {
             tick(reason: "launch")
             startTimer()
@@ -103,7 +109,9 @@ final class MenuBarSpaceMonitor {
                 notification.userInfo?[NSWorkspace.applicationUserInfoKey]
                 as? NSRunningApplication
             Task { @MainActor [weak self] in
-                self?.scheduleVerify(
+                guard let self else { return }
+                if let app { self.activeApplicationPID = app.processIdentifier }
+                self.scheduleVerify(
                     reason: "activate " + (app?.localizedName ?? "?"),
                     delay: Self.activationSettleDelay
                 )
@@ -302,19 +310,20 @@ final class MenuBarSpaceMonitor {
         let panelWidth = layout.collapsedWindowSize.width
         let owningApplication = NSWorkspace.shared.menuBarOwningApplication
         let frontmost = NSWorkspace.shared.frontmostApplication
+        let expectedOwner = activeApplicationPID ?? frontmost?.processIdentifier
         // The owning application keeps reporting the app you just left for a
         // moment after a switch, and reading its menu bar is how a correct
         // "this new app is crowded" became "never mind, it is roomy": the verdict
         // was dropped and the island only retracted at the next ten second poll.
         // An owner that is not the frontmost app is not a reading, it is noise.
-        if let owningApplication, let frontmost,
-            owningApplication.processIdentifier != frontmost.processIdentifier
+        if let owningApplication, let expectedOwner,
+            owningApplication.processIdentifier != expectedOwner
         {
             Diagnostics.record(
                 "crowd",
                 "read inconclusive reason=" + reason
                     + " owner=" + (owningApplication.localizedName ?? "?")
-                    + " front=" + (frontmost.localizedName ?? "?")
+                    + " expected=" + String(expectedOwner)
             )
             return nil
         }
@@ -353,10 +362,11 @@ final class MenuBarSpaceMonitor {
         return sample.crowded
     }
 
+    /// Even the background poll goes through verification. A single read used to
+    /// be published straight away, so one stale menu bar owner every ten seconds
+    /// was enough to bring the island back out after it had correctly retracted.
     private func tick(reason: String) {
-        Task { @MainActor [weak self] in
-            _ = await self?.read(reason: reason)
-        }
+        scheduleVerify(reason: reason, delay: 0)
     }
 
     /// Waits for the transition to finish, then verifies. A newer switch cancels
