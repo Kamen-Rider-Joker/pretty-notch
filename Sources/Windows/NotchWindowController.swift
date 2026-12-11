@@ -788,15 +788,18 @@ final class NotchWindowController: NSObject {
         lastAnimationTick = now
         animationFrames += 1
 
-        // Expansion is a reveal, not a snap. The old 200/18.5 spring spent 80 % of
-        // the travel in its first six frames and then crept for another 0.6 s,
-        // which reads as a jump cut followed by a stall: that was the stutter, and
-        // no amount of frame rate fixed it. Stiffness 90 at a damping ratio of 0.9
-        // spreads the travel over ~25 frames and still settles inside 0.7 s.
-        let widthStiffness = isAnimatingExpansion ? 90.0 : 200.0
-        let widthDamping = isAnimatingExpansion ? 17.0 : 28.3
-        let heightStiffness = isAnimatingExpansion ? 78.0 : 170.0
-        let heightDamping = isAnimatingExpansion ? 15.8 : 26.1
+        // The spring 1.6 shipped with, restored. Two of this session's "fixes"
+        // were regressions: the adaptive step down to 60 fps (gone), and a softer
+        // curve that spread the travel over 25 frames, which reads as the island
+        // taking its time. Expansion is meant to be quick and crisply settled.
+        // Expansion wants the Dynamic Island feel: a slow, softly-settling spring
+        // with a few percent of overshoot (zeta ≈ 0.65, settle ≈ 0.45 s) rather
+        // than a quick snap. Collapse stays slightly overdamped so it sinks back
+        // into the notch without wobbling over the menu bar.
+        let widthStiffness = isAnimatingExpansion ? 200.0 : 260.0
+        let widthDamping = isAnimatingExpansion ? 18.5 : 36.0
+        let heightStiffness = isAnimatingExpansion ? 170.0 : 230.0
+        let heightDamping = isAnimatingExpansion ? 17.0 : 33.0
 
         let widthError = targetWindowSize.width - currentWindowSize.width
         let heightError = targetWindowSize.height - currentWindowSize.height
@@ -807,11 +810,8 @@ final class NotchWindowController: NSObject {
         currentWindowSize.width += velocity.width * dt
         currentWindowSize.height += velocity.height * dt
 
-        // Half a point, not a fifth: the tail of the curve spends another 400 ms
-        // covering a distance the pixel grid cannot even show, and holding the
-        // display link and its activity token open that long buys nothing.
-        let widthSettled = abs(widthError) < 0.5 && abs(velocity.width) < 4.0
-        let heightSettled = abs(heightError) < 0.5 && abs(velocity.height) < 4.0
+        let widthSettled = abs(widthError) < 0.2 && abs(velocity.width) < 1.5
+        let heightSettled = abs(heightError) < 0.2 && abs(velocity.height) < 1.5
 
         if widthSettled && heightSettled {
             settleFrameAnimation()
@@ -875,12 +875,7 @@ final class NotchWindowController: NSObject {
         let scale = max(panel.backingScaleFactor, 1)
         let height = (size.height * scale).rounded() / scale
         let width = (size.width * scale).rounded() / scale
-        // display: false. Drawing the SwiftUI tree synchronously inside the
-        // display-link callback spent up to 9 ms of the 8.3 ms a 120 Hz frame
-        // allows, which is what dropped the occasional vsync; the view is
-        // layer-backed, so AppKit still redraws at the size change on the normal
-        // display pass, just not inside this callback.
-        panel.setFrame(layout.frame(forWindowSize: CGSize(width: width, height: height)), display: false)
+        panel.setFrame(layout.frame(forWindowSize: CGSize(width: width, height: height)), display: true)
         logTopEdgeDrift()
     }
 

@@ -89,11 +89,16 @@ struct NotchRootView: View {
                         x: proxy.size.width / 2,
                         y: expandedContentSize.height / 2
                     )
-                    .transition(.opacity.combined(with: .offset(y: -8)))
+                    .transition(.identity)
             }
         }
         .mask(shape.fill(Color.white))
-        .animation(contentAnimation, value: model.isExpanded)
+        // Deliberately no animation on isExpanded. The window resize is the
+        // expansion: the panel is already laid out at its final size and the
+        // growing mask reveals it. Animating the content in on top of that gave
+        // the same 326 pt a second, differently paced transition — a fade and an
+        // 8 pt slide riding a spring of their own — which is what made the
+        // motion read as two things fighting rather than one reveal.
         .animation(contentAnimation, value: model.track == nil)
         .animation(contentAnimation, value: model.peekingTrack?.id)
     }
