@@ -381,7 +381,14 @@ final class NotchWindowController: NSObject {
     /// events. The monitor now requires two reads to agree, so this is only the
     /// animation's own settling time.
     private static let hideDelay: TimeInterval = 0.3
-    private static let showDelay: TimeInterval = 0.25
+
+    /// Bringing the strip back is the half that flickers. Hiding is what the
+    /// menu bar needs, so it happens as soon as the verdict is in; coming back is
+    /// only noticed when it happens while the user is still moving, so it waits
+    /// long enough that tabbing through a roomy app on the way to a crowded one
+    /// never shows it. Landing somewhere and staying there still restores it in
+    /// about four seconds.
+    private static let showDelay: TimeInterval = 2.8
 
     private func scheduleCrowdingDecision(shouldHide: Bool) {
         if crowdingDecisionTask != nil, pendingCrowdingShouldHide == shouldHide {
