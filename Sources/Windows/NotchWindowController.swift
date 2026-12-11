@@ -894,8 +894,34 @@ final class NotchWindowController: NSObject {
         )
     }
 
+    /// Applies a window size with the top edge pinned to the screen's top edge.
+    ///
+    /// The spring produces fractional sizes, and a fractional height moves the
+    /// top edge by the same fraction once the window server rounds the frame: on a
+    /// 2x display that is a sub-pixel sliver of menu bar along the top of the
+    /// island while it animates. Snapping to whole device pixels keeps the top
+    /// edge exactly on the screen edge for every frame.
     private func applyWindowSize(_ size: CGSize) {
-        panel.setFrame(layout.frame(forWindowSize: size), display: true)
+        let scale = max(panel.backingScaleFactor, 1)
+        let height = (size.height * scale).rounded() / scale
+        let width = (size.width * scale).rounded() / scale
+        panel.setFrame(layout.frame(forWindowSize: CGSize(width: width, height: height)), display: true)
+        logTopEdgeDrift()
+    }
+
+    /// Records how far the panel's top edge sits from the screen's top edge. A gap
+    /// during an animation lasts a frame or two, so it is easier to log the
+    /// deviation than to catch it in a screenshot.
+    private func logTopEdgeDrift() {
+        guard Diagnostics.isEnabled else { return }
+        let drift = layout.screenFrame.maxY - panel.frame.maxY
+        guard abs(drift) > 0.05 else { return }
+        Diagnostics.record(
+            "island",
+            "topEdgeDrift=" + String(format: "%.2f", drift) + "pt"
+                + " panelTop=" + String(format: "%.2f", panel.frame.maxY)
+                + " screenTop=" + String(format: "%.2f", layout.screenFrame.maxY)
+        )
     }
 
     #if DEBUG
