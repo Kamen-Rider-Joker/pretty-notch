@@ -77,7 +77,7 @@ final class MenuBarSpaceMonitor {
     /// Nothing is read or published during this window: the island keeps the
     /// state it had before the switch, and the verdict that lands afterwards is
     /// the only one that moves it. A burst of switches keeps only the last.
-    private static let switchSettleDelay: TimeInterval = 1.5
+    private static let switchSettleDelay: TimeInterval = 1.2
 
     /// Inset of the first menu (the Apple menu) from the display's left edge.
     private static let menuBarInset: CGFloat = 10
