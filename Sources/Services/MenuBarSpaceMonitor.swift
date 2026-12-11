@@ -31,6 +31,7 @@ final class MenuBarSpaceMonitor {
     /// The pending re-check after an app or desktop switch, so a burst of
     /// switches costs one and none of them is judged mid-transition.
     private var activationTask: Task<Void, Never>?
+    private var pendingVerifyDeadline: CFTimeInterval = 0
 
     private var enabled = true
     private var isStarted = false
@@ -68,22 +69,15 @@ final class MenuBarSpaceMonitor {
     /// soon as the menu bar does.
     private static let verificationGaps: [TimeInterval] = [0.3, 0.45, 0.6, 0.9, 1.3, 1.8]
 
-    /// How long an app switch gets before the menu bar is judged again.
+    /// How long a switch gets before the menu bar is judged again — one value for
+    /// app switches and desktop switches alike.
     ///
-    /// The incoming app's menus and status items land a few hundred milliseconds
-    /// after the switch, so a read taken then either sees the old bar or a bar
-    /// that is still growing its items — and judging that instantly retracts or
-    /// reopens the island mid-switch, which reads as a snap. Waiting until the
-    /// bar has stopped moving makes both verdicts and the animation calmer. A
-    /// burst of switches keeps only the last one.
-    private static let activationSettleDelay: TimeInterval = 1.5
-
-    /// A desktop switch animates for about half a second and the incoming space's
-    /// menu bar arrives with it. Reading before that lands on the outgoing bar,
-    /// and an app that lives on its own desktop is otherwise judged the instant
-    /// the user leaves the one that was fine, which is the abrupt retract.
-    private static let spaceSettleDelay: TimeInterval = 0.7
-
+    /// The incoming app's menus, status items and desktop all land within the
+    /// first second, so a read taken earlier sees the bar that is on its way out.
+    /// Nothing is read or published during this window: the island keeps the
+    /// state it had before the switch, and the verdict that lands afterwards is
+    /// the only one that moves it. A burst of switches keeps only the last.
+    private static let switchSettleDelay: TimeInterval = 1.5
 
     /// Inset of the first menu (the Apple menu) from the display's left edge.
     private static let menuBarInset: CGFloat = 10
@@ -113,7 +107,7 @@ final class MenuBarSpaceMonitor {
                 if let app { self.activeApplicationPID = app.processIdentifier }
                 self.scheduleVerify(
                     reason: "activate " + (app?.localizedName ?? "?"),
-                    delay: Self.activationSettleDelay
+                    delay: Self.switchSettleDelay
                 )
             }
         }
@@ -127,7 +121,7 @@ final class MenuBarSpaceMonitor {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.scheduleVerify(reason: "space-notification", delay: Self.spaceSettleDelay)
+                self?.scheduleVerify(reason: "space-notification", delay: Self.switchSettleDelay)
             }
         }
 
@@ -362,18 +356,31 @@ final class MenuBarSpaceMonitor {
         return sample.crowded
     }
 
-    /// Even the background poll goes through verification. A single read used to
-    /// be published straight away, so one stale menu bar owner every ten seconds
-    /// was enough to bring the island back out after it had correctly retracted.
+    /// Even the background poll goes through verification, and it keeps quiet
+    /// while a switch is still settling: a poll that lands in the middle of one
+    /// used to cancel the switch's own check and decide on a half-switched bar.
     private func tick(reason: String) {
+        guard activationTask == nil else { return }
         scheduleVerify(reason: reason, delay: 0)
     }
 
-    /// Waits for the transition to finish, then verifies. A newer switch cancels
-    /// the pending one, so a burst of cmd-tabs is judged once, at the end.
+    /// Holds the island's state still until the switch is over, then judges once.
+    ///
+    /// Every trigger goes through here — an app activation, a desktop change, the
+    /// two space polls — and the quiet period is measured from the *last* signal:
+    /// a switch that fires three triggers waits once, instead of being judged
+    /// three times at three different moments. Nothing is read or published during
+    /// the wait, so the island simply keeps the state it had before the switch,
+    /// which is what it should do while the user is still moving.
     private func scheduleVerify(reason: String, delay: TimeInterval) {
         guard isStarted, enabled, !isAsleep else { return }
+        let deadline = CACurrentMediaTime() + delay
+        // A pending wait is only replaced by a later one: a desktop change during
+        // an app switch must not shorten the app switch's own settle time.
+        if activationTask != nil, deadline <= pendingVerifyDeadline { return }
+
         activationTask?.cancel()
+        pendingVerifyDeadline = deadline
         guard delay > 0 else {
             activationTask = nil
             verify(reason: reason)
@@ -501,7 +508,7 @@ final class MenuBarSpaceMonitor {
         Diagnostics.record("space", "fingerprint " + previous + " -> " + fingerprint)
         scheduleVerify(
             reason: "space-fingerprint " + previous + "->" + fingerprint,
-            delay: Self.spaceSettleDelay
+            delay: Self.switchSettleDelay
         )
     }
 
