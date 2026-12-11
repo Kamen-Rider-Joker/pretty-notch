@@ -33,38 +33,9 @@ final class NotchWindowController: NSObject {
     /// Held for the length of an animation so the system does not treat these
     /// few hundred milliseconds as background work.
     private var animationActivity: NSObjectProtocol?
-    /// The spring is stepped at the display's rate when this Mac can keep up, and
-    /// at half of it when it cannot. Resizing a window with a live SwiftUI tree
-    /// costs a few ms a frame: inside the 8.3 ms budget of a 120 Hz display on a
-    /// quiet machine, and outside it in the second after a space switch or an app
-    /// activation; a steady 60 fps reads smoother than 120 fps with holes in it.
-    private var animationRate: AnimationRate = .full
-    private var cleanAnimations = 0
-    /// The rate this animation actually ran at, and when it started. The rate is
-    /// re-decided when the animation settles, so reporting the live value would
-    /// describe the next animation instead of the one just measured.
-    private var animationStartRate: AnimationRate = .full
+    /// When the animation in flight started, so the log can report how long it
+    /// really took instead of what the spring was aiming for.
     private var animationStartedAt: CFTimeInterval = 0
-
-    private enum AnimationRate {
-        case full
-        case half
-
-        /// Shortest gap between two stepped frames, in seconds.
-        var interval: CFTimeInterval {
-            switch self {
-            case .full: return 1.0 / 120.0
-            case .half: return 1.0 / 60.0
-            }
-        }
-
-        var title: String {
-            switch self {
-            case .full: return "full"
-            case .half: return "half"
-            }
-        }
-    }
     private var cancellables: Set<AnyCancellable> = []
 
     private var currentWindowSize: CGSize
@@ -756,7 +727,6 @@ final class NotchWindowController: NSObject {
         }
 
         animationStartedAt = CACurrentMediaTime()
-        animationStartRate = animationRate
         lastAnimationTick = animationStartedAt
         animationFrames = 0
         animationLateGaps = 0
@@ -778,20 +748,21 @@ final class NotchWindowController: NSObject {
         // rate the screen shows. A run-loop timer is scheduled by the power
         // policy, which on battery is free to defer those wakeups by a few
         // milliseconds — the spring still follows the clock, but the frames land
-        // unevenly, which is what reads as a stutter. The frame rate range lets
-        // the system settle a little under 120 when the frame budget is tight
-        // instead of dropping every other frame.
+        // unevenly, which is what reads as a stutter.
         let link = hostingView.displayLink(
             target: self,
             selector: #selector(stepFrameAnimation(_:))
         )
-        // halve the rate by only asking for 60 when stepping down, and by
-        // ignoring every other callback if the system keeps sending 120.
-        let preferred: Float = animationRate == .half ? 60 : 120
+        // Asked for the top of the range every time, never a step down to 60.
+        // The old automatic downgrade judged the pre-roll layout as a late frame,
+        // so it never stepped back up: one ragged animation on battery pinned the
+        // island at 60 fps on the charger too. The system still gets the last
+        // word — a 60 Hz display simply delivers 60 — but at six of the eight
+        // milliseconds available this resize does not need halving pre-emptively.
         link.preferredFrameRateRange = CAFrameRateRange(
             minimum: 60,
-            maximum: preferred,
-            preferred: preferred
+            maximum: 120,
+            preferred: 120
         )
         link.add(to: .main, forMode: .common)
         frameLink = link
@@ -802,23 +773,15 @@ final class NotchWindowController: NSObject {
         // exactly the intervals the display used.
         let now = link.targetTimestamp
 
-        // At half rate every other vsync is skipped. The window keeps its place in
-        // the spring's timeline because the skipped frame does not advance it.
-        if animationRate == .half, now - lastAnimationTick < 1.0 / 90.0 {
-            return
-        }
-
         let gap = now - lastAnimationTick
         if gap > animationWorstGap {
             animationWorstGap = gap
             animationWorstGapFrame = animationFrames
         }
-        // The first callback is not a frame budget. The expanded layout is built
+        // The first callback is not a frame budget: the expanded layout is built
         // before the link starts, so a 15-30 ms gap there is that layout, not a
-        // hole in the animation. Counting it latched the rate at half for good:
-        // every single animation opened with one "late" frame, which reset the
-        // clean run the step-back-up was waiting for.
-        if animationFrames > 0 && gap > animationRate.interval * 1.45 {
+        // hole in the animation.
+        if animationFrames > 0 && gap > (1.0 / 120.0) * 1.45 {
             animationLateGaps += 1
         }
         let dt = min(max(gap, 1.0 / 1000.0), 1.0 / 30.0)
@@ -867,30 +830,14 @@ final class NotchWindowController: NSObject {
         stopFrameAnimation()
 
         if animationFrames > 0 {
-            // A steady 60 fps only beats 120 when the 120 really does have holes
-            // in it, so the step down needs three genuine holes and the step back
-            // up two clean animations — otherwise one bad animation pinned the
-            // island at half rate for the rest of the session, on the charger too.
-            // More than one frame in twenty, not two holes: an 80-frame animation
-            // picks up a stray late vsync from nothing in particular, and judging
-            // on the count alone made the rate flip on every other animation.
-            if animationLateGaps > 2 && animationLateGaps * 20 > animationFrames {
-                animationRate = .half
-                cleanAnimations = 0
-            } else if animationLateGaps == 0 {
-                cleanAnimations += 1
-                if animationRate == .half && cleanAnimations >= 3 {
-                    animationRate = .full
-                    cleanAnimations = 0
-                }
-            } else {
-                cleanAnimations = 0
-            }
-
+            // The achieved rate, not the requested one: the display link asks for
+            // 120 and the system decides what it can actually deliver, so the only
+            // honest number to report is frames over elapsed time.
+            let elapsed = max(CACurrentMediaTime() - animationStartedAt, 0.001)
             Diagnostics.record(
                 "spring",
-                "settled rate=" + animationStartRate.title
-                    + " ms=" + String(format: "%.0f", (CACurrentMediaTime() - animationStartedAt) * 1000)
+                "settled fps=" + String(format: "%.0f", Double(animationFrames) / elapsed)
+                    + " ms=" + String(format: "%.0f", elapsed * 1000)
                     + " frames=" + String(animationFrames)
                     + " lateGaps=" + String(animationLateGaps)
                     + " worstGap=" + String(format: "%.1f", animationWorstGap * 1000) + "ms"
@@ -928,7 +875,12 @@ final class NotchWindowController: NSObject {
         let scale = max(panel.backingScaleFactor, 1)
         let height = (size.height * scale).rounded() / scale
         let width = (size.width * scale).rounded() / scale
-        panel.setFrame(layout.frame(forWindowSize: CGSize(width: width, height: height)), display: true)
+        // display: false. Drawing the SwiftUI tree synchronously inside the
+        // display-link callback spent up to 9 ms of the 8.3 ms a 120 Hz frame
+        // allows, which is what dropped the occasional vsync; the view is
+        // layer-backed, so AppKit still redraws at the size change on the normal
+        // display pass, just not inside this callback.
+        panel.setFrame(layout.frame(forWindowSize: CGSize(width: width, height: height)), display: false)
         logTopEdgeDrift()
     }
 
