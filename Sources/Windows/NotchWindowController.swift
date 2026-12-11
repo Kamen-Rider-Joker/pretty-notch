@@ -33,6 +33,32 @@ final class NotchWindowController: NSObject {
     /// Held for the length of an animation so the system does not treat these
     /// few hundred milliseconds as background work.
     private var animationActivity: NSObjectProtocol?
+    /// The spring is stepped at the display's rate when this Mac can keep up, and
+    /// at half of it when it cannot. Resizing a window with a live SwiftUI tree
+    /// costs 4-6 ms a frame, which fits an 8.3 ms budget on AC and does not fit it
+    /// on battery; a steady 60 fps reads smoother than 120 fps with holes in it.
+    private var animationRate: AnimationRate = .full
+    private var cleanAnimations = 0
+
+    private enum AnimationRate {
+        case full
+        case half
+
+        /// Shortest gap between two stepped frames, in seconds.
+        var interval: CFTimeInterval {
+            switch self {
+            case .full: return 1.0 / 120.0
+            case .half: return 1.0 / 60.0
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .full: return "full"
+            case .half: return "half"
+            }
+        }
+    }
     private var cancellables: Set<AnyCancellable> = []
 
     private var currentWindowSize: CGSize
@@ -214,18 +240,22 @@ final class NotchWindowController: NSObject {
         outsideSince = nil
         isAnimatingExpansion = true
         targetWindowSize = layout.expandedWindowSize(showingNowPlaying: model.track != nil)
+
+        // Lay the expanded tree out before the window starts moving. Building it
+        // inside the first frames of the animation shows up as a hitch, and on
+        // battery the same layout runs at lower clocks, which is what turns that
+        // hitch into a visible stutter at the start of the expand.
+        let layoutStarted = CACurrentMediaTime()
+        hostingView.needsLayout = true
+        hostingView.layoutSubtreeIfNeeded()
+        let layoutCost = CACurrentMediaTime() - layoutStarted
+
         Diagnostics.record(
             "island",
             "expand target=" + Diagnostics.points(targetWindowSize.width) + "x"
                 + Diagnostics.points(targetWindowSize.height)
+                + " layoutCost=" + String(format: "%.1f", layoutCost * 1000) + "ms"
         )
-
-        // Lay the expanded tree out before the window starts moving. Building it
-        // inside the first frames of the animation shows up as a 20-60 ms hitch,
-        // and on battery the same layout runs at lower clocks, which is what turns
-        // that hitch into a visible stutter at the start of the expand.
-        hostingView.needsLayout = true
-        hostingView.layoutSubtreeIfNeeded()
 
         startFrameAnimation()
     }
@@ -747,10 +777,13 @@ final class NotchWindowController: NSObject {
             target: self,
             selector: #selector(stepFrameAnimation(_:))
         )
+        // halve the rate by only asking for 60 when stepping down, and by
+        // ignoring every other callback if the system keeps sending 120.
+        let preferred: Float = animationRate == .half ? 60 : 120
         link.preferredFrameRateRange = CAFrameRateRange(
             minimum: 60,
-            maximum: 120,
-            preferred: 120
+            maximum: preferred,
+            preferred: preferred
         )
         link.add(to: .main, forMode: .common)
         frameLink = link
@@ -760,12 +793,19 @@ final class NotchWindowController: NSObject {
         // targetTimestamp is when this frame is shown, so consecutive deltas are
         // exactly the intervals the display used.
         let now = link.targetTimestamp
+
+        // At half rate every other vsync is skipped. The window keeps its place in
+        // the spring's timeline because the skipped frame does not advance it.
+        if animationRate == .half, now - lastAnimationTick < 1.0 / 90.0 {
+            return
+        }
+
         let gap = now - lastAnimationTick
         if gap > animationWorstGap {
             animationWorstGap = gap
             animationWorstGapFrame = animationFrames
         }
-        if gap > 12.0 / 1000.0 {
+        if gap > animationRate.interval * 1.45 {
             animationLateGaps += 1
         }
         let dt = min(max(gap, 1.0 / 1000.0), 1.0 / 30.0)
@@ -810,9 +850,25 @@ final class NotchWindowController: NSObject {
         stopFrameAnimation()
 
         if animationFrames > 0 {
+            // A steady 60 fps reads smoother than 120 with holes in it, and the
+            // frame budget on battery is tight enough that this flips on its own.
+            if animationLateGaps > 2 {
+                animationRate = .half
+                cleanAnimations = 0
+            } else if animationLateGaps == 0 {
+                cleanAnimations += 1
+                if animationRate == .half && cleanAnimations >= 3 {
+                    animationRate = .full
+                    cleanAnimations = 0
+                }
+            } else {
+                cleanAnimations = 0
+            }
+
             Diagnostics.record(
                 "spring",
-                "settled frames=" + String(animationFrames)
+                "settled rate=" + animationRate.title
+                    + " frames=" + String(animationFrames)
                     + " lateGaps=" + String(animationLateGaps)
                     + " worstGap=" + String(format: "%.1f", animationWorstGap * 1000) + "ms"
                     + "@" + String(animationWorstGapFrame)
