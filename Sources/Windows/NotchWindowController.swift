@@ -22,7 +22,17 @@ final class NotchWindowController: NSObject {
     private var leaveDeadline: Task<Void, Never>?
     private var lastPointerCheck: CFTimeInterval = 0
     private var fallbackTimer: Timer?
-    private var animationTimer: Timer?
+    private var frameLink: CADisplayLink?
+    /// Frame statistics of the animation in flight, reported when it settles so a
+    /// stutter can be read back as numbers instead of a feeling.
+    private var animationFrames = 0
+    private var animationLateGaps = 0
+    private var animationWorstGap: CFTimeInterval = 0
+    private var animationWorstGapFrame = 0
+    private var animationWorstCost: CFTimeInterval = 0
+    /// Held for the length of an animation so the system does not treat these
+    /// few hundred milliseconds as background work.
+    private var animationActivity: NSObjectProtocol?
     private var cancellables: Set<AnyCancellable> = []
 
     private var currentWindowSize: CGSize
@@ -123,8 +133,7 @@ final class NotchWindowController: NSObject {
     func stop() {
         cancelCrowdingDecision()
         stopPointerTracking()
-        animationTimer?.invalidate()
-        animationTimer = nil
+        stopFrameAnimation()
         cancellables.removeAll()
         panel.orderOut(nil)
     }
@@ -210,6 +219,14 @@ final class NotchWindowController: NSObject {
             "expand target=" + Diagnostics.points(targetWindowSize.width) + "x"
                 + Diagnostics.points(targetWindowSize.height)
         )
+
+        // Lay the expanded tree out before the window starts moving. Building it
+        // inside the first frames of the animation shows up as a 20-60 ms hitch,
+        // and on battery the same layout runs at lower clocks, which is what turns
+        // that hitch into a visible stutter at the start of the expand.
+        hostingView.needsLayout = true
+        hostingView.layoutSubtreeIfNeeded()
+
         startFrameAnimation()
     }
 
@@ -250,8 +267,7 @@ final class NotchWindowController: NSObject {
         outsideSince = nil
         lastCollapsedAt = Date()
         isAnimatingExpansion = false
-        animationTimer?.invalidate()
-        animationTimer = nil
+        stopFrameAnimation()
         velocity = .zero
         currentWindowSize = layout.collapsedWindowSize
         targetWindowSize = currentWindowSize
@@ -500,8 +516,7 @@ final class NotchWindowController: NSObject {
         )
 
         cancelCrowdingDecision()
-        animationTimer?.invalidate()
-        animationTimer = nil
+        stopFrameAnimation()
         velocity = .zero
         isCrowdingHiding = false
 
@@ -682,32 +697,80 @@ final class NotchWindowController: NSObject {
 
     // MARK: - Spring animation
 
+    /// Tears the animation down: the display link, and the activity token that
+    /// kept the run loop out of background wake-up coalescing.
+    private func stopFrameAnimation() {
+        frameLink?.invalidate()
+        frameLink = nil
+        if let animationActivity {
+            ProcessInfo.processInfo.endActivity(animationActivity)
+            self.animationActivity = nil
+        }
+    }
+
     private func startFrameAnimation() {
         if model.reduceMotion {
             settleFrameAnimation()
             return
         }
 
-        guard animationTimer == nil else {
+        guard frameLink == nil else {
             lastAnimationTick = CACurrentMediaTime()
             return
         }
 
         lastAnimationTick = CACurrentMediaTime()
-        let timer = Timer(timeInterval: 1.0 / 120.0, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.stepFrameAnimation()
-            }
-        }
-        timer.tolerance = 0.001
-        RunLoop.main.add(timer, forMode: .common)
-        animationTimer = timer
+        animationFrames = 0
+        animationLateGaps = 0
+        animationWorstGap = 0
+        animationWorstGapFrame = 0
+        animationWorstCost = 0
+
+        // A menu bar accessory is a background app: its run loop is a candidate
+        // for wake-up coalescing, and on battery that gets more aggressive, which
+        // is exactly what a half-second animation cannot afford. The activity
+        // token covers only the animation, then goes away.
+        animationActivity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiated, .latencyCritical],
+            reason: "notch frame animation"
+        )
+
+        // A display link rather than a 120 Hz timer. The callback lands on the
+        // display's own refresh cadence, so the spring integrates at exactly the
+        // rate the screen shows. A run-loop timer is scheduled by the power
+        // policy, which on battery is free to defer those wakeups by a few
+        // milliseconds — the spring still follows the clock, but the frames land
+        // unevenly, which is what reads as a stutter. The frame rate range lets
+        // the system settle a little under 120 when the frame budget is tight
+        // instead of dropping every other frame.
+        let link = hostingView.displayLink(
+            target: self,
+            selector: #selector(stepFrameAnimation(_:))
+        )
+        link.preferredFrameRateRange = CAFrameRateRange(
+            minimum: 60,
+            maximum: 120,
+            preferred: 120
+        )
+        link.add(to: .main, forMode: .common)
+        frameLink = link
     }
 
-    private func stepFrameAnimation() {
-        let now = CACurrentMediaTime()
-        let dt = min(max(now - lastAnimationTick, 1.0 / 1000.0), 1.0 / 30.0)
+    @objc private func stepFrameAnimation(_ link: CADisplayLink) {
+        // targetTimestamp is when this frame is shown, so consecutive deltas are
+        // exactly the intervals the display used.
+        let now = link.targetTimestamp
+        let gap = now - lastAnimationTick
+        if gap > animationWorstGap {
+            animationWorstGap = gap
+            animationWorstGapFrame = animationFrames
+        }
+        if gap > 12.0 / 1000.0 {
+            animationLateGaps += 1
+        }
+        let dt = min(max(gap, 1.0 / 1000.0), 1.0 / 30.0)
         lastAnimationTick = now
+        animationFrames += 1
 
         // Expansion wants the Dynamic Island feel: a slow, softly-settling spring
         // with a few percent of overshoot (zeta ≈ 0.65, settle ≈ 0.45 s) rather
@@ -735,15 +798,28 @@ final class NotchWindowController: NSObject {
             return
         }
 
+        let started = CACurrentMediaTime()
         applyWindowSize(currentWindowSize)
+        animationWorstCost = max(animationWorstCost, CACurrentMediaTime() - started)
     }
 
     private func settleFrameAnimation() {
         currentWindowSize = targetWindowSize
         velocity = .zero
         applyWindowSize(currentWindowSize)
-        animationTimer?.invalidate()
-        animationTimer = nil
+        stopFrameAnimation()
+
+        if animationFrames > 0 {
+            Diagnostics.record(
+                "spring",
+                "settled frames=" + String(animationFrames)
+                    + " lateGaps=" + String(animationLateGaps)
+                    + " worstGap=" + String(format: "%.1f", animationWorstGap * 1000) + "ms"
+                    + "@" + String(animationWorstGapFrame)
+                    + " worstCost=" + String(format: "%.1f", animationWorstCost * 1000) + "ms"
+            )
+            animationFrames = 0
+        }
 
         // A crowded island retracts to the hardware notch and stays there as an
         // invisible, click-through window. Ordering it out made it pop back in a
