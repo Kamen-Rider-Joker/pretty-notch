@@ -61,15 +61,21 @@ final class MenuBarSpaceMonitor {
     /// soon as the menu bar does.
     private static let verificationGaps: [TimeInterval] = [0.3, 0.45, 0.6, 0.9, 1.3, 1.8]
 
-    /// How long a switch gets before the menu bar is judged again — one value for
-    /// app switches and desktop switches alike.
+    /// How long the user has to stay on an app before that app's menu bar is
+    /// judged — one value for app switches and desktop switches alike.
+    ///
+    /// It has to be longer than the interval of the switching itself, or every
+    /// app passed through gets its own verdict and the island follows each one:
+    /// tab through a roomy app on the way to a crowded one and it reopens for the
+    /// former and hides again for the latter. Measured switches here were about
+    /// two seconds apart, so this is 2.5.
     ///
     /// The incoming app's menus, status items and desktop all land within the
     /// first second, so a read taken earlier sees the bar that is on its way out.
     /// Nothing is read or published during this window: the island keeps the
     /// state it had before the switch, and the verdict that lands afterwards is
     /// the only one that moves it. A burst of switches keeps only the last.
-    private static let switchSettleDelay: TimeInterval = 1.2
+    private static let switchSettleDelay: TimeInterval = 2.5
 
     /// Inset of the first menu (the Apple menu) from the display's left edge.
     private static let menuBarInset: CGFloat = 10
