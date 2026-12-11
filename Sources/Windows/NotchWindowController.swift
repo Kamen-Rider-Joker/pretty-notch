@@ -35,10 +35,16 @@ final class NotchWindowController: NSObject {
     private var animationActivity: NSObjectProtocol?
     /// The spring is stepped at the display's rate when this Mac can keep up, and
     /// at half of it when it cannot. Resizing a window with a live SwiftUI tree
-    /// costs 4-6 ms a frame, which fits an 8.3 ms budget on AC and does not fit it
-    /// on battery; a steady 60 fps reads smoother than 120 fps with holes in it.
+    /// costs a few ms a frame: inside the 8.3 ms budget of a 120 Hz display on a
+    /// quiet machine, and outside it in the second after a space switch or an app
+    /// activation; a steady 60 fps reads smoother than 120 fps with holes in it.
     private var animationRate: AnimationRate = .full
     private var cleanAnimations = 0
+    /// The rate this animation actually ran at, and when it started. The rate is
+    /// re-decided when the animation settles, so reporting the live value would
+    /// describe the next animation instead of the one just measured.
+    private var animationStartRate: AnimationRate = .full
+    private var animationStartedAt: CFTimeInterval = 0
 
     private enum AnimationRate {
         case full
@@ -749,7 +755,9 @@ final class NotchWindowController: NSObject {
             return
         }
 
-        lastAnimationTick = CACurrentMediaTime()
+        animationStartedAt = CACurrentMediaTime()
+        animationStartRate = animationRate
+        lastAnimationTick = animationStartedAt
         animationFrames = 0
         animationLateGaps = 0
         animationWorstGap = 0
@@ -805,21 +813,27 @@ final class NotchWindowController: NSObject {
             animationWorstGap = gap
             animationWorstGapFrame = animationFrames
         }
-        if gap > animationRate.interval * 1.45 {
+        // The first callback is not a frame budget. The expanded layout is built
+        // before the link starts, so a 15-30 ms gap there is that layout, not a
+        // hole in the animation. Counting it latched the rate at half for good:
+        // every single animation opened with one "late" frame, which reset the
+        // clean run the step-back-up was waiting for.
+        if animationFrames > 0 && gap > animationRate.interval * 1.45 {
             animationLateGaps += 1
         }
         let dt = min(max(gap, 1.0 / 1000.0), 1.0 / 30.0)
         lastAnimationTick = now
         animationFrames += 1
 
-        // Expansion wants the Dynamic Island feel: a slow, softly-settling spring
-        // with a few percent of overshoot (zeta ≈ 0.65, settle ≈ 0.45 s) rather
-        // than a quick snap. Collapse stays slightly overdamped so it sinks back
-        // into the notch without wobbling over the menu bar.
-        let widthStiffness = isAnimatingExpansion ? 200.0 : 260.0
-        let widthDamping = isAnimatingExpansion ? 18.5 : 36.0
-        let heightStiffness = isAnimatingExpansion ? 170.0 : 230.0
-        let heightDamping = isAnimatingExpansion ? 17.0 : 33.0
+        // Expansion is a reveal, not a snap. The old 200/18.5 spring spent 80 % of
+        // the travel in its first six frames and then crept for another 0.6 s,
+        // which reads as a jump cut followed by a stall: that was the stutter, and
+        // no amount of frame rate fixed it. Stiffness 90 at a damping ratio of 0.9
+        // spreads the travel over ~25 frames and still settles inside 0.7 s.
+        let widthStiffness = isAnimatingExpansion ? 90.0 : 200.0
+        let widthDamping = isAnimatingExpansion ? 17.0 : 28.3
+        let heightStiffness = isAnimatingExpansion ? 78.0 : 170.0
+        let heightDamping = isAnimatingExpansion ? 15.8 : 26.1
 
         let widthError = targetWindowSize.width - currentWindowSize.width
         let heightError = targetWindowSize.height - currentWindowSize.height
@@ -830,8 +844,11 @@ final class NotchWindowController: NSObject {
         currentWindowSize.width += velocity.width * dt
         currentWindowSize.height += velocity.height * dt
 
-        let widthSettled = abs(widthError) < 0.2 && abs(velocity.width) < 1.5
-        let heightSettled = abs(heightError) < 0.2 && abs(velocity.height) < 1.5
+        // Half a point, not a fifth: the tail of the curve spends another 400 ms
+        // covering a distance the pixel grid cannot even show, and holding the
+        // display link and its activity token open that long buys nothing.
+        let widthSettled = abs(widthError) < 0.5 && abs(velocity.width) < 4.0
+        let heightSettled = abs(heightError) < 0.5 && abs(velocity.height) < 4.0
 
         if widthSettled && heightSettled {
             settleFrameAnimation()
@@ -850,9 +867,14 @@ final class NotchWindowController: NSObject {
         stopFrameAnimation()
 
         if animationFrames > 0 {
-            // A steady 60 fps reads smoother than 120 with holes in it, and the
-            // frame budget on battery is tight enough that this flips on its own.
-            if animationLateGaps > 2 {
+            // A steady 60 fps only beats 120 when the 120 really does have holes
+            // in it, so the step down needs three genuine holes and the step back
+            // up two clean animations — otherwise one bad animation pinned the
+            // island at half rate for the rest of the session, on the charger too.
+            // More than one frame in twenty, not two holes: an 80-frame animation
+            // picks up a stray late vsync from nothing in particular, and judging
+            // on the count alone made the rate flip on every other animation.
+            if animationLateGaps > 2 && animationLateGaps * 20 > animationFrames {
                 animationRate = .half
                 cleanAnimations = 0
             } else if animationLateGaps == 0 {
@@ -867,7 +889,8 @@ final class NotchWindowController: NSObject {
 
             Diagnostics.record(
                 "spring",
-                "settled rate=" + animationRate.title
+                "settled rate=" + animationStartRate.title
+                    + " ms=" + String(format: "%.0f", (CACurrentMediaTime() - animationStartedAt) * 1000)
                     + " frames=" + String(animationFrames)
                     + " lateGaps=" + String(animationLateGaps)
                     + " worstGap=" + String(format: "%.1f", animationWorstGap * 1000) + "ms"
