@@ -30,15 +30,7 @@ final class MenuBarSpaceMonitor {
     private var verificationTask: Task<Void, Never>?
     /// The pending re-check after an app switch, so a burst of switches costs one.
     private var activationTask: Task<Void, Never>?
-    /// The verdict a change is waiting on, and the re-read that decides it.
-    ///
-    /// Switching between a crowded app and a roomy one used to flicker: the
-    /// verification ladder publishes every read it takes, so one step could
-    /// retract the island and the next step could open it again, twice within a
-    /// second. A change now has to survive a re-read half a second later.
-    private var pendingCrowded: Bool?
-    private var settleTask: Task<Void, Never>?
-    private var isConfirming = false
+
     private var enabled = true
     private var isStarted = false
     private var isAsleep = false
@@ -81,10 +73,6 @@ final class MenuBarSpaceMonitor {
     /// burst of switches keeps only the last one.
     private static let activationSettleDelay: TimeInterval = 1.5
 
-    /// How long a changed verdict has to hold before the island acts on it. A
-    /// single read taken while the menu bar is still rearranging is enough to
-    /// flip the answer; this makes the flip survive one re-read.
-    private static let crowdingSettleDelay: TimeInterval = 0.6
 
     /// Inset of the first menu (the Apple menu) from the display's left edge.
     private static let menuBarInset: CGFloat = 10
@@ -148,9 +136,6 @@ final class MenuBarSpaceMonitor {
         verificationTask = nil
         activationTask?.cancel()
         activationTask = nil
-        settleTask?.cancel()
-        settleTask = nil
-        pendingCrowded = nil
         if let activationObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(activationObserver)
             self.activationObserver = nil
@@ -178,9 +163,6 @@ final class MenuBarSpaceMonitor {
         } else {
             stopTimer()
             stopSpaceTimer()
-            settleTask?.cancel()
-            settleTask = nil
-            pendingCrowded = nil
             publish(false)
         }
     }
@@ -288,7 +270,7 @@ final class MenuBarSpaceMonitor {
     ///
     /// Returns nil when the read could not run: disabled, untrusted, or a
     /// previous read is still in flight.
-    private func read(reason: String) async -> Bool? {
+    private func read(reason: String, applyVerdict: Bool = true) async -> Bool? {
         #if DEBUG
         if DebugSupport.wantsTickLog {
             print("TICK crowded-check t=\(String(format: "%.2f", ProcessInfo.processInfo.systemUptime))")
@@ -319,9 +301,25 @@ final class MenuBarSpaceMonitor {
         let layout = NotchLayout.current()
         let screenFrame = layout.screenFrame
         let panelWidth = layout.collapsedWindowSize.width
-        let barOwner =
-            NSWorkspace.shared.menuBarOwningApplication
-            ?? NSWorkspace.shared.frontmostApplication
+        let owningApplication = NSWorkspace.shared.menuBarOwningApplication
+        let frontmost = NSWorkspace.shared.frontmostApplication
+        // The owning application keeps reporting the app you just left for a
+        // moment after a switch, and reading its menu bar is how a correct
+        // "this new app is crowded" became "never mind, it is roomy": the verdict
+        // was dropped and the island only retracted at the next ten second poll.
+        // An owner that is not the frontmost app is not a reading, it is noise.
+        if let owningApplication, let frontmost,
+            owningApplication.processIdentifier != frontmost.processIdentifier
+        {
+            Diagnostics.record(
+                "crowd",
+                "read inconclusive reason=" + reason
+                    + " owner=" + (owningApplication.localizedName ?? "?")
+                    + " front=" + (frontmost.localizedName ?? "?")
+            )
+            return nil
+        }
+        let barOwner = owningApplication ?? frontmost
         let menuBarOwner = barOwner?.processIdentifier
         let ownerDescription =
             barOwner.map { ($0.localizedName ?? "?") + "/" + String($0.processIdentifier) } ?? "nil"
@@ -350,7 +348,9 @@ final class MenuBarSpaceMonitor {
         Diagnostics.record("crowd", "read reason=" + reason + " " + sample.detail)
 
         guard enabled else { return nil }
-        publish(sample.crowded)
+        if applyVerdict {
+            publish(sample.crowded)
+        }
         return sample.crowded
     }
 
@@ -375,7 +375,12 @@ final class MenuBarSpaceMonitor {
                 }
                 guard let self, self.isStarted, self.enabled, !self.isAsleep else { return }
                 let step = reason + " step" + String(index + 1)
-                guard let verdict = await self.read(reason: step) else { continue }
+                // Steps do not publish: a single read taken while the menu bar is
+                // still rearranging used to retract the island and the next step
+                // used to open it again. Only the agreed verdict reaches the island.
+                guard let verdict = await self.read(reason: step, applyVerdict: false) else {
+                    continue
+                }
                 if verdict == previous {
                     Diagnostics.record(
                         "crowd",
@@ -383,6 +388,7 @@ final class MenuBarSpaceMonitor {
                             + " steps=" + String(index + 1)
                     )
                     self.verificationTask = nil
+                    self.publish(verdict)
                     return
                 }
                 previous = verdict
@@ -395,48 +401,16 @@ final class MenuBarSpaceMonitor {
         }
     }
 
-    /// Acts on a verdict change only once a later read agrees with it.
+    /// The only place the island hears about a verdict.
     ///
-    /// Without this, switching between a crowded app and a roomy one retracts and
-    /// reopens the island in the same second: the verification ladder publishes
-    /// each read it takes, and the first two reads of a switch routinely
-    /// disagree while the incoming menu bar is still settling.
+    /// Everything upstream of this has already required two reads to agree, and a
+    /// read from a menu bar owned by an app that is not frontmost never gets here
+    /// at all, so the island moves once per real change.
     private func publish(_ crowded: Bool) {
-        guard !isConfirming else { return }
-        // A read that agrees with what the island already shows does not cancel a
-        // waiting change: the re-read half a second later is the only thing that
-        // decides, so a single noisy read in between cannot strand the verdict.
         guard lastCrowded != crowded else { return }
-        guard pendingCrowded != crowded else { return }
-
-        pendingCrowded = crowded
-        settleTask?.cancel()
-        Diagnostics.record("crowd", "settle start crowded=" + String(crowded))
-        settleTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(
-                nanoseconds: UInt64(Self.crowdingSettleDelay * 1_000_000_000)
-            )
-            guard !Task.isCancelled, let self, self.isStarted, self.enabled, !self.isAsleep else {
-                return
-            }
-            self.isConfirming = true
-            let confirmed = await self.read(reason: "settle confirm")
-            self.isConfirming = false
-            self.settleTask = nil
-            self.pendingCrowded = nil
-
-            guard let confirmed, confirmed == crowded, self.lastCrowded != confirmed else {
-                Diagnostics.record(
-                    "crowd",
-                    "settle dropped wanted=" + String(crowded)
-                        + " got=" + (confirmed.map { String($0) } ?? "nil")
-                )
-                return
-            }
-            self.lastCrowded = confirmed
-            Diagnostics.record("crowd", "publish crowded=" + String(confirmed))
-            self.onCrowdingChanged?(confirmed)
-        }
+        lastCrowded = crowded
+        Diagnostics.record("crowd", "publish crowded=" + String(crowded))
+        onCrowdingChanged?(crowded)
     }
 
     // MARK: - Spaces

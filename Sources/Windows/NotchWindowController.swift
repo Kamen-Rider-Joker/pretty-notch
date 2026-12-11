@@ -373,13 +373,14 @@ final class NotchWindowController: NSObject {
         scheduleCrowdingDecision(shouldHide: shouldHide)
     }
 
-    /// A menu bar that briefly fills and clears must not blink the compact bar, so
-    /// hiding waits a full second and swallows an app switch's transient.
-    ///
-    /// Showing is the half the user is waiting for: a new desktop, a closed menu,
-    /// a quit app. The monitor's hysteresis has already agreed twice by then, so
-    /// it only needs enough time to let the frame settle.
-    private static let hideDelay: TimeInterval = 1.0
+    /// Long enough for the frame to settle, and no longer. Hiding used to wait a
+    /// full second here to swallow an app switch's transient, on top of a monitor
+    /// that had no hysteresis of its own: a switch that really needed the island
+    /// gone could take three and a half seconds, and the island first collapsed
+    /// to its normal width and only disappeared later, which read as two separate
+    /// events. The monitor now requires two reads to agree, so this is only the
+    /// animation's own settling time.
+    private static let hideDelay: TimeInterval = 0.3
     private static let showDelay: TimeInterval = 0.25
 
     private func scheduleCrowdingDecision(shouldHide: Bool) {
