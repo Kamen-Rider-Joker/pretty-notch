@@ -30,6 +30,12 @@ final class NotchWindowController: NSObject {
     private var animationWorstGap: CFTimeInterval = 0
     private var animationWorstGapFrame = 0
     private var animationWorstCost: CFTimeInterval = 0
+    /// What the main run loop was doing when a frame arrived late. A hole between
+    /// two display-link callbacks can only be our own drawing, our timers, or a
+    /// blocking source, and this says which without an Instruments session.
+    private var runLoopObserver: CFRunLoopObserver?
+    private var lastActivityLabel = "none"
+    private var lastActivityAt: CFTimeInterval = 0
     /// Held for the length of an animation so the system does not treat these
     /// few hundred milliseconds as background work.
     private var animationActivity: NSObjectProtocol?
@@ -707,6 +713,7 @@ final class NotchWindowController: NSObject {
     /// Tears the animation down: the display link, and the activity token that
     /// kept the run loop out of background wake-up coalescing.
     private func stopFrameAnimation() {
+        removeRunLoopObserver()
         frameLink?.invalidate()
         frameLink = nil
         if let animationActivity {
@@ -766,6 +773,39 @@ final class NotchWindowController: NSObject {
         )
         link.add(to: .main, forMode: .common)
         frameLink = link
+        installRunLoopObserver()
+    }
+
+    private func installRunLoopObserver() {
+        guard runLoopObserver == nil else { return }
+        let observer = CFRunLoopObserverCreateWithHandler(
+            kCFAllocatorDefault,
+            CFRunLoopActivity.allActivities.rawValue,
+            true,
+            0
+        ) { [weak self] _, activity in
+            guard let self else { return }
+            self.lastActivityLabel = Self.label(for: activity)
+            self.lastActivityAt = CACurrentMediaTime()
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        runLoopObserver = observer
+    }
+
+    private func removeRunLoopObserver() {
+        guard let observer = runLoopObserver else { return }
+        CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
+        runLoopObserver = nil
+    }
+
+    private static func label(for activity: CFRunLoopActivity) -> String {
+        if activity.contains(.beforeTimers) { return "beforeTimers" }
+        if activity.contains(.beforeSources) { return "beforeSources" }
+        if activity.contains(.beforeWaiting) { return "beforeWaiting" }
+        if activity.contains(.afterWaiting) { return "afterWaiting" }
+        if activity.contains(.entry) { return "entry" }
+        if activity.contains(.exit) { return "exit" }
+        return "other"
     }
 
     @objc private func stepFrameAnimation(_ link: CADisplayLink) {
@@ -783,6 +823,13 @@ final class NotchWindowController: NSObject {
         // hole in the animation.
         if animationFrames > 0 && gap > (1.0 / 120.0) * 1.45 {
             animationLateGaps += 1
+            Diagnostics.record(
+                "spring",
+                "gap=" + String(format: "%.1f", gap * 1000) + "ms frame=" + String(animationFrames)
+                    + " after=" + lastActivityLabel
+                    + " idleFor=" + String(format: "%.1f", (CACurrentMediaTime() - lastActivityAt) * 1000)
+                    + "ms lastCost=" + String(format: "%.1f", animationWorstCost * 1000) + "ms"
+            )
         }
         let dt = min(max(gap, 1.0 / 1000.0), 1.0 / 30.0)
         lastAnimationTick = now
