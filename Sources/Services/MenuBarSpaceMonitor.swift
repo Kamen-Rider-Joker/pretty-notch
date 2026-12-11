@@ -28,6 +28,8 @@ final class MenuBarSpaceMonitor {
     private var spaceObserver: NSObjectProtocol?
     private var powerObservers: [NSObjectProtocol] = []
     private var verificationTask: Task<Void, Never>?
+    /// The pending re-check after an app switch, so a burst of switches costs one.
+    private var activationTask: Task<Void, Never>?
     private var enabled = true
     private var isStarted = false
     private var isAsleep = false
@@ -60,6 +62,16 @@ final class MenuBarSpaceMonitor {
     /// soon as the menu bar does.
     private static let verificationGaps: [TimeInterval] = [0.3, 0.45, 0.6, 0.9, 1.3, 1.8]
 
+    /// How long an app switch gets before the menu bar is judged again.
+    ///
+    /// The incoming app's menus and status items land a few hundred milliseconds
+    /// after the switch, so a read taken then either sees the old bar or a bar
+    /// that is still growing its items — and judging that instantly retracts or
+    /// reopens the island mid-switch, which reads as a snap. Waiting until the
+    /// bar has stopped moving makes both verdicts and the animation calmer. A
+    /// burst of switches keeps only the last one.
+    private static let activationSettleDelay: TimeInterval = 0.8
+
     /// Inset of the first menu (the Apple menu) from the display's left edge.
     private static let menuBarInset: CGFloat = 10
 
@@ -81,10 +93,18 @@ final class MenuBarSpaceMonitor {
             let app =
                 notification.userInfo?[NSWorkspace.applicationUserInfoKey]
                 as? NSRunningApplication
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 120_000_000)
-                guard let self, self.isStarted, self.enabled, !self.isAsleep else { return }
-                self.verify(reason: "activate " + (app?.localizedName ?? "?"))
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.activationTask?.cancel()
+                self.activationTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(
+                        nanoseconds: UInt64(Self.activationSettleDelay * 1_000_000_000)
+                    )
+                    guard !Task.isCancelled, let self, self.isStarted, self.enabled, !self.isAsleep
+                    else { return }
+                    self.activationTask = nil
+                    self.verify(reason: "activate " + (app?.localizedName ?? "?"))
+                }
             }
         }
 
@@ -112,6 +132,8 @@ final class MenuBarSpaceMonitor {
         stopSpaceTimer()
         verificationTask?.cancel()
         verificationTask = nil
+        activationTask?.cancel()
+        activationTask = nil
         if let activationObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(activationObserver)
             self.activationObserver = nil
