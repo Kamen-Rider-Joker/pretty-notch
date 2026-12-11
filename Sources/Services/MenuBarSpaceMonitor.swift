@@ -32,6 +32,8 @@ final class MenuBarSpaceMonitor {
     /// switches costs one and none of them is judged mid-transition.
     private var activationTask: Task<Void, Never>?
     private var pendingVerifyDeadline: CFTimeInterval = 0
+    /// A trigger that arrived while a verification was already running.
+    private var verifyQueued = false
 
     private var enabled = true
     private var isStarted = false
@@ -372,11 +374,6 @@ final class MenuBarSpaceMonitor {
         if activationTask != nil, deadline <= pendingVerifyDeadline { return }
 
         activationTask?.cancel()
-        // Anything already reading was started before this switch; letting it
-        // publish after the fact is how a verdict from the outgoing app's bar
-        // still reached the island.
-        verificationTask?.cancel()
-        verificationTask = nil
         pendingVerifyDeadline = deadline
         guard delay > 0 else {
             activationTask = nil
@@ -393,46 +390,78 @@ final class MenuBarSpaceMonitor {
         }
     }
 
-    /// Re-reads after a menu bar change until two verdicts in a row agree, so a
-    /// read taken mid-transition cannot decide the outcome on its own.
+    /// Re-reads until two verdicts in a row agree, so a read taken mid-transition
+    /// cannot decide the outcome on its own.
+    ///
+    /// A verification in flight is never cancelled by a new trigger: it is asked
+    /// to run once more when it finishes. Triggers arrive every second or so while
+    /// the user is switching, and a verification needs three quarters of a second
+    /// to agree with itself, so cancelling on every trigger starved it completely
+    /// — the island then kept the state it had before, on an app whose verdict
+    /// never landed. Staleness is handled where it belongs instead: a verdict is
+    /// thrown away if the app in front is no longer the app it measured.
     private func verify(reason: String) {
-        verificationTask?.cancel()
+        if verificationTask != nil {
+            verifyQueued = true
+            Diagnostics.record("crowd", "verify queued reason=" + reason)
+            return
+        }
         Diagnostics.record("crowd", "verify start reason=" + reason)
         verificationTask = Task { @MainActor [weak self] in
-            var previous: Bool?
-            for (index, gap) in Self.verificationGaps.enumerated() {
-                try? await Task.sleep(nanoseconds: UInt64(gap * 1_000_000_000))
-                guard !Task.isCancelled else {
-                    Diagnostics.record("crowd", "verify cancelled reason=" + reason + " step=" + String(index))
-                    return
-                }
-                guard let self, self.isStarted, self.enabled, !self.isAsleep else { return }
-                let step = reason + " step" + String(index + 1)
-                // Steps do not publish: a single read taken while the menu bar is
-                // still rearranging used to retract the island and the next step
-                // used to open it again. Only the agreed verdict reaches the island.
-                guard let verdict = await self.read(reason: step, applyVerdict: false) else {
-                    continue
-                }
-                guard !Task.isCancelled else { return }
-                if verdict == previous {
+            await self?.runVerification(reason: reason)
+            self?.finishVerification()
+        }
+    }
+
+    private func finishVerification() {
+        verificationTask = nil
+        guard verifyQueued else { return }
+        verifyQueued = false
+        verify(reason: "queued")
+    }
+
+    private func runVerification(reason: String) async {
+        let ownerAtStart = activeApplicationPID
+        var previous: Bool?
+        for (index, gap) in Self.verificationGaps.enumerated() {
+            try? await Task.sleep(nanoseconds: UInt64(gap * 1_000_000_000))
+            guard !Task.isCancelled else {
+                Diagnostics.record("crowd", "verify cancelled reason=" + reason + " step=" + String(index))
+                return
+            }
+            guard isStarted, enabled, !isAsleep else { return }
+            let step = reason + " step" + String(index + 1)
+            // Steps do not publish: a single read taken while the menu bar is
+            // still rearranging used to retract the island and the next step
+            // used to open it again. Only the agreed verdict reaches the island.
+            guard let verdict = await read(reason: step, applyVerdict: false) else { continue }
+            guard !Task.isCancelled else { return }
+            if verdict == previous {
+                Diagnostics.record(
+                    "crowd",
+                    "verify settled reason=" + reason + " crowded=" + String(verdict)
+                        + " steps=" + String(index + 1)
+                )
+                // The verdict describes the app that was in front when this
+                // started. If the user has moved on, it is history, not a reading.
+                guard activeApplicationPID == ownerAtStart else {
                     Diagnostics.record(
                         "crowd",
-                        "verify settled reason=" + reason + " crowded=" + String(verdict)
-                            + " steps=" + String(index + 1)
+                        "verify dropped reason=" + reason + " app changed"
+                            + " owner=" + (ownerAtStart.map { String($0) } ?? "nil")
+                            + " now=" + (activeApplicationPID.map { String($0) } ?? "nil")
                     )
-                    self.verificationTask = nil
-                    self.publish(verdict)
                     return
                 }
-                previous = verdict
+                publish(verdict)
+                return
             }
-            Diagnostics.record(
-                "crowd",
-                "verify exhausted reason=" + reason + " last=" + (previous.map { String($0) } ?? "nil")
-            )
-            self?.verificationTask = nil
+            previous = verdict
         }
+        Diagnostics.record(
+            "crowd",
+            "verify exhausted reason=" + reason + " last=" + (previous.map { String($0) } ?? "nil")
+        )
     }
 
     /// The only place the island hears about a verdict.
