@@ -30,6 +30,15 @@ final class MenuBarSpaceMonitor {
     private var verificationTask: Task<Void, Never>?
     /// The pending re-check after an app switch, so a burst of switches costs one.
     private var activationTask: Task<Void, Never>?
+    /// The verdict a change is waiting on, and the re-read that decides it.
+    ///
+    /// Switching between a crowded app and a roomy one used to flicker: the
+    /// verification ladder publishes every read it takes, so one step could
+    /// retract the island and the next step could open it again, twice within a
+    /// second. A change now has to survive a re-read half a second later.
+    private var pendingCrowded: Bool?
+    private var settleTask: Task<Void, Never>?
+    private var isConfirming = false
     private var enabled = true
     private var isStarted = false
     private var isAsleep = false
@@ -70,7 +79,12 @@ final class MenuBarSpaceMonitor {
     /// reopens the island mid-switch, which reads as a snap. Waiting until the
     /// bar has stopped moving makes both verdicts and the animation calmer. A
     /// burst of switches keeps only the last one.
-    private static let activationSettleDelay: TimeInterval = 0.8
+    private static let activationSettleDelay: TimeInterval = 1.5
+
+    /// How long a changed verdict has to hold before the island acts on it. A
+    /// single read taken while the menu bar is still rearranging is enough to
+    /// flip the answer; this makes the flip survive one re-read.
+    private static let crowdingSettleDelay: TimeInterval = 0.6
 
     /// Inset of the first menu (the Apple menu) from the display's left edge.
     private static let menuBarInset: CGFloat = 10
@@ -134,6 +148,9 @@ final class MenuBarSpaceMonitor {
         verificationTask = nil
         activationTask?.cancel()
         activationTask = nil
+        settleTask?.cancel()
+        settleTask = nil
+        pendingCrowded = nil
         if let activationObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(activationObserver)
             self.activationObserver = nil
@@ -161,6 +178,9 @@ final class MenuBarSpaceMonitor {
         } else {
             stopTimer()
             stopSpaceTimer()
+            settleTask?.cancel()
+            settleTask = nil
+            pendingCrowded = nil
             publish(false)
         }
     }
@@ -375,11 +395,48 @@ final class MenuBarSpaceMonitor {
         }
     }
 
+    /// Acts on a verdict change only once a later read agrees with it.
+    ///
+    /// Without this, switching between a crowded app and a roomy one retracts and
+    /// reopens the island in the same second: the verification ladder publishes
+    /// each read it takes, and the first two reads of a switch routinely
+    /// disagree while the incoming menu bar is still settling.
     private func publish(_ crowded: Bool) {
+        guard !isConfirming else { return }
+        // A read that agrees with what the island already shows does not cancel a
+        // waiting change: the re-read half a second later is the only thing that
+        // decides, so a single noisy read in between cannot strand the verdict.
         guard lastCrowded != crowded else { return }
-        lastCrowded = crowded
-        Diagnostics.record("crowd", "publish crowded=" + String(crowded))
-        onCrowdingChanged?(crowded)
+        guard pendingCrowded != crowded else { return }
+
+        pendingCrowded = crowded
+        settleTask?.cancel()
+        Diagnostics.record("crowd", "settle start crowded=" + String(crowded))
+        settleTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(
+                nanoseconds: UInt64(Self.crowdingSettleDelay * 1_000_000_000)
+            )
+            guard !Task.isCancelled, let self, self.isStarted, self.enabled, !self.isAsleep else {
+                return
+            }
+            self.isConfirming = true
+            let confirmed = await self.read(reason: "settle confirm")
+            self.isConfirming = false
+            self.settleTask = nil
+            self.pendingCrowded = nil
+
+            guard let confirmed, confirmed == crowded, self.lastCrowded != confirmed else {
+                Diagnostics.record(
+                    "crowd",
+                    "settle dropped wanted=" + String(crowded)
+                        + " got=" + (confirmed.map { String($0) } ?? "nil")
+                )
+                return
+            }
+            self.lastCrowded = confirmed
+            Diagnostics.record("crowd", "publish crowded=" + String(confirmed))
+            self.onCrowdingChanged?(confirmed)
+        }
     }
 
     // MARK: - Spaces
