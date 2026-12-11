@@ -360,7 +360,14 @@ final class MenuBarSpaceMonitor {
     /// while a switch is still settling: a poll that lands in the middle of one
     /// used to cancel the switch's own check and decide on a half-switched bar.
     private func tick(reason: String) {
-        guard activationTask == nil else { return }
+        // Never interrupt a switch: not while its settle timer is running, and not
+        // while its verification is in flight. A poll that fired 0.3 s into a
+        // switch used to cancel that switch's own check and judge the menu bar on
+        // its way out — the exact collision that made the island move mid-switch.
+        guard activationTask == nil, verificationTask == nil else {
+            Diagnostics.record("crowd", "poll skipped reason=" + reason + " switch in flight")
+            return
+        }
         scheduleVerify(reason: reason, delay: 0)
     }
 
@@ -380,6 +387,11 @@ final class MenuBarSpaceMonitor {
         if activationTask != nil, deadline <= pendingVerifyDeadline { return }
 
         activationTask?.cancel()
+        // Anything already reading was started before this switch; letting it
+        // publish after the fact is how a verdict from the outgoing app's bar
+        // still reached the island.
+        verificationTask?.cancel()
+        verificationTask = nil
         pendingVerifyDeadline = deadline
         guard delay > 0 else {
             activationTask = nil
@@ -417,6 +429,7 @@ final class MenuBarSpaceMonitor {
                 guard let verdict = await self.read(reason: step, applyVerdict: false) else {
                     continue
                 }
+                guard !Task.isCancelled else { return }
                 if verdict == previous {
                     Diagnostics.record(
                         "crowd",
