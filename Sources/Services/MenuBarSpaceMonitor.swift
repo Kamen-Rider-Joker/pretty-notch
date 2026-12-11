@@ -28,7 +28,8 @@ final class MenuBarSpaceMonitor {
     private var spaceObserver: NSObjectProtocol?
     private var powerObservers: [NSObjectProtocol] = []
     private var verificationTask: Task<Void, Never>?
-    /// The pending re-check after an app switch, so a burst of switches costs one.
+    /// The pending re-check after an app or desktop switch, so a burst of
+    /// switches costs one and none of them is judged mid-transition.
     private var activationTask: Task<Void, Never>?
 
     private var enabled = true
@@ -73,6 +74,12 @@ final class MenuBarSpaceMonitor {
     /// burst of switches keeps only the last one.
     private static let activationSettleDelay: TimeInterval = 1.5
 
+    /// A desktop switch animates for about half a second and the incoming space's
+    /// menu bar arrives with it. Reading before that lands on the outgoing bar,
+    /// and an app that lives on its own desktop is otherwise judged the instant
+    /// the user leaves the one that was fine, which is the abrupt retract.
+    private static let spaceSettleDelay: TimeInterval = 0.7
+
 
     /// Inset of the first menu (the Apple menu) from the display's left edge.
     private static let menuBarInset: CGFloat = 10
@@ -96,17 +103,10 @@ final class MenuBarSpaceMonitor {
                 notification.userInfo?[NSWorkspace.applicationUserInfoKey]
                 as? NSRunningApplication
             Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.activationTask?.cancel()
-                self.activationTask = Task { @MainActor [weak self] in
-                    try? await Task.sleep(
-                        nanoseconds: UInt64(Self.activationSettleDelay * 1_000_000_000)
-                    )
-                    guard !Task.isCancelled, let self, self.isStarted, self.enabled, !self.isAsleep
-                    else { return }
-                    self.activationTask = nil
-                    self.verify(reason: "activate " + (app?.localizedName ?? "?"))
-                }
+                self?.scheduleVerify(
+                    reason: "activate " + (app?.localizedName ?? "?"),
+                    delay: Self.activationSettleDelay
+                )
             }
         }
 
@@ -118,9 +118,8 @@ final class MenuBarSpaceMonitor {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, self.isStarted, self.enabled, !self.isAsleep else { return }
-                self.verify(reason: "space-notification")
+            Task { @MainActor [weak self] in
+                self?.scheduleVerify(reason: "space-notification", delay: Self.spaceSettleDelay)
             }
         }
 
@@ -360,6 +359,26 @@ final class MenuBarSpaceMonitor {
         }
     }
 
+    /// Waits for the transition to finish, then verifies. A newer switch cancels
+    /// the pending one, so a burst of cmd-tabs is judged once, at the end.
+    private func scheduleVerify(reason: String, delay: TimeInterval) {
+        guard isStarted, enabled, !isAsleep else { return }
+        activationTask?.cancel()
+        guard delay > 0 else {
+            activationTask = nil
+            verify(reason: reason)
+            return
+        }
+        activationTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled, let self, self.isStarted, self.enabled, !self.isAsleep else {
+                return
+            }
+            self.activationTask = nil
+            self.verify(reason: reason)
+        }
+    }
+
     /// Re-reads after a menu bar change until two verdicts in a row agree, so a
     /// read taken mid-transition cannot decide the outcome on its own.
     private func verify(reason: String) {
@@ -470,7 +489,10 @@ final class MenuBarSpaceMonitor {
 
         lastSpace = fingerprint
         Diagnostics.record("space", "fingerprint " + previous + " -> " + fingerprint)
-        verify(reason: "space-fingerprint " + previous + "->" + fingerprint)
+        scheduleVerify(
+            reason: "space-fingerprint " + previous + "->" + fingerprint,
+            delay: Self.spaceSettleDelay
+        )
     }
 
     private func statusItemProcessIDs() -> [pid_t] {
