@@ -41,26 +41,38 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 18) {
                 header
 
-                // Two independent columns instead of a row-locked grid: a grid
-                // forces every card in a row to the tallest card's height, which
-                // left a large dead band under the short one. Here each card is
-                // exactly as tall as its content, and the columns are balanced by
-                // which cards live in which column.
-                HStack(alignment: .top, spacing: Metrics.columnSpacing) {
-                    VStack(spacing: Metrics.rowSpacing) {
+                // Rows rather than two independent columns. Each pair now shares
+                // one height, so every card edge lines up with its neighbour
+                // instead of drifting down the window. The pairs are chosen by
+                // natural height — tall with tall, medium with medium, short with
+                // short — so the stretched card borrows a few points, not a dead
+                // band.
+                Grid(
+                    alignment: .topLeading,
+                    horizontalSpacing: Metrics.columnSpacing,
+                    verticalSpacing: Metrics.rowSpacing
+                ) {
+                    GridRow {
                         behaviorSection
-                        musicSection
-                    }
-
-                    VStack(spacing: Metrics.rowSpacing) {
                         menuBarSection
+                    }
+                    GridRow {
+                        musicSection
                         performanceSection
+                    }
+                    GridRow {
+                        diagnosticsSection
                         aboutSection
                     }
                 }
             }
             .padding(22)
             .frame(width: Metrics.contentWidth, alignment: .top)
+            // Hug the content instead of the viewport. Without this the stack
+            // fills the scroll view, the GeometryReader below reports the viewport
+            // height rather than the content height, and the window keeps growing
+            // until it settles with a band of empty space under the last row.
+            .fixedSize(horizontal: false, vertical: true)
             .background(
                 GeometryReader { proxy in
                     Color.clear.preference(key: ContentHeightKey.self, value: proxy.size.height)
@@ -109,7 +121,7 @@ struct SettingsView: View {
     private var behaviorSection: some View {
         settingsSection(
             title: "行为",
-            subtitle: "悬停展开方式，以及展开面板里的读数与图表。"
+            subtitle: "悬停展开方式，以及展开面板里左右两翼显示什么。"
         ) {
             VStack(spacing: 12) {
                 toggleRow(
@@ -130,15 +142,6 @@ struct SettingsView: View {
                     detail: "左翼为 CPU/GPU，右翼上行为内存；这里选下行的读数，播放歌曲时整块让位给波形。",
                     selection: $model.primaryWingContent,
                     values: WingContent.allCases.map { ($0.title, $0) }
-                )
-
-                Divider()
-
-                segmentedChoiceRow(
-                    title: "趋势图样式",
-                    detail: "展开面板里 CPU / GPU / 内存 卡片的可视化方式：趋势折线，或按占用比例的环形。",
-                    selection: $model.metricChartStyle,
-                    values: MetricChartStyle.allCases.map { ($0.title, $0) }
                 )
             }
         }
@@ -327,12 +330,15 @@ struct SettingsView: View {
         }
     }
 
+    /// Sampling cadence plus how the readings are drawn. Both are about the same
+    /// numbers in the expanded panel, and keeping them together balances this row
+    /// against 音乐.
     private var performanceSection: some View {
         settingsSection(
-            title: "性能",
+            title: "性能与读数",
             subtitle: "采样在后台队列完成，收起时仅保留刘海迷你波形。"
         ) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("刷新频率")
                         .font(.system(size: 13, weight: .medium))
@@ -348,6 +354,62 @@ struct SettingsView: View {
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
+
+                Divider()
+
+                segmentedChoiceRow(
+                    title: "趋势图样式",
+                    detail: "展开面板里 CPU / GPU / 内存 卡片的可视化方式：趋势折线，或按占用比例的环形。",
+                    selection: $model.metricChartStyle,
+                    values: MetricChartStyle.allCases.map { ($0.title, $0) }
+                )
+            }
+        }
+    }
+
+    /// Troubleshooting only. Whether the compact bar shows depends on
+    /// cross-process menu bar measurements, so a report like "it stayed collapsed
+    /// on the new desktop" cannot be diagnosed without the numbers the app saw.
+    private var diagnosticsSection: some View {
+        settingsSection(
+            title: "诊断",
+            subtitle: "把刘海收放的判定过程写入本机日志，用于排查闪烁或收放不及时。"
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                toggleRow(
+                    title: "记录诊断日志",
+                    detail: "仅写入本机文件，不会上传；关闭后立即停止写入。",
+                    isOn: $model.diagnosticsLogging
+                )
+
+                if model.diagnosticsLogging {
+                    Divider()
+
+                    HStack(alignment: .center, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("日志位置")
+                                .font(.system(size: 12, weight: .medium))
+                            Text(
+                                Diagnostics.fileURL.path.replacingOccurrences(
+                                    of: NSHomeDirectory(),
+                                    with: "~"
+                                )
+                            )
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        }
+
+                        Spacer(minLength: 10)
+
+                        Button("显示日志") {
+                            Diagnostics.revealInFinder()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
             }
         }
     }
@@ -422,7 +484,7 @@ struct SettingsView: View {
             content()
         }
         .padding(16)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(cardSurface)

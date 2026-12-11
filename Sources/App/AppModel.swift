@@ -135,6 +135,17 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Opt-in diagnostics log. Written to
+    /// ~/Library/Logs/PrettyNotch/diagnostics.log and never uploaded; it exists
+    /// only to explain a timing problem after the fact.
+    @Published var diagnosticsLogging: Bool {
+        didSet {
+            guard oldValue != diagnosticsLogging else { return }
+            defaults.set(diagnosticsLogging, forKey: Keys.diagnosticsLogging)
+            Diagnostics.setEnabled(diagnosticsLogging)
+        }
+    }
+
     // MARK: - Observable state
 
     @Published private(set) var metrics: SystemMetrics
@@ -187,6 +198,7 @@ final class AppModel: ObservableObject {
         static let showLyrics = "showLyrics"
         static let waveformStyle = "waveformStyle"
         static let metricChartStyle = "metricChartStyle"
+        static let diagnosticsLogging = "diagnosticsLogging"
     }
 
     init() {
@@ -204,6 +216,7 @@ final class AppModel: ObservableObject {
         waveformStyle = WaveformStyle(rawValue: defaults.string(forKey: Keys.waveformStyle) ?? "") ?? .bars
         metricChartStyle =
             MetricChartStyle(rawValue: defaults.string(forKey: Keys.metricChartStyle) ?? "") ?? .line
+        diagnosticsLogging = defaults.bool(forKey: Keys.diagnosticsLogging)
         layout = NotchLayout.current()
         metrics = SystemMetrics.placeholder(memoryTotalBytes: hardware.memoryBytes)
         reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion

@@ -12,17 +12,35 @@ enum MediaRemoteAdapter {
         let artist: String
         let album: String
         let bundleIdentifier: String
-        let uniqueIdentifier: String
         let duration: Double
         let elapsed: Double
         let playbackRate: Double
         let isPlaying: Bool
         let timestamp: Date
 
+        /// Cache key for the artwork, tint, lyrics and the SwiftUI identity.
+        ///
+        /// Built from what the user sees rather than MediaRemote's
+        /// `contentItemIdentifier`: QQ Music mints a fresh identifier every time
+        /// it re-announces the same now-playing item, and keying on it dropped
+        /// every cached derivative. The card blinked back to its placeholder
+        /// cover with a different accent tint, then fetched the artwork again.
         var identity: String {
-            uniqueIdentifier.isEmpty
-                ? [bundleIdentifier, title, artist].joined(separator: "|")
-                : uniqueIdentifier
+            Self.identity(
+                bundleIdentifier: bundleIdentifier,
+                title: title,
+                artist: artist,
+                album: album
+            )
+        }
+
+        static func identity(
+            bundleIdentifier: String,
+            title: String,
+            artist: String,
+            album: String
+        ) -> String {
+            [bundleIdentifier, title, artist, album].joined(separator: "|")
         }
     }
 
@@ -65,12 +83,14 @@ enum MediaRemoteAdapter {
         guard !title.isEmpty else { return nil }
 
         let artist = string(info["artist"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let album = string(info["album"]).trimmingCharacters(in: .whitespacesAndNewlines)
         let bundleID = string(info["bundleIdentifier"])
-        let uniqueID = string(info["contentItemIdentifier"])
-        let trackID =
-            uniqueID.isEmpty
-            ? [bundleID, title, artist].joined(separator: "|")
-            : uniqueID
+        let trackID = Snapshot.identity(
+            bundleIdentifier: bundleID,
+            title: title,
+            artist: artist,
+            album: album
+        )
         let encoded = string(info["artworkData"])
         guard !trackID.isEmpty, !encoded.isEmpty,
             let imageData = Data(base64Encoded: encoded)
@@ -191,7 +211,6 @@ enum MediaRemoteAdapter {
         let artist = string(info["artist"]).trimmingCharacters(in: .whitespacesAndNewlines)
         let album = string(info["album"]).trimmingCharacters(in: .whitespacesAndNewlines)
         let bundleID = string(info["bundleIdentifier"])
-        let uniqueID = string(info["contentItemIdentifier"])
         let duration = max(0, number(info["duration"]) ?? 0)
         let elapsed = max(0, number(info["elapsedTime"]) ?? 0)
         let playingFlag = bool(info["playing"]) ?? false
@@ -204,7 +223,6 @@ enum MediaRemoteAdapter {
             artist: artist,
             album: album,
             bundleIdentifier: bundleID,
-            uniqueIdentifier: uniqueID,
             duration: duration,
             elapsed: elapsed,
             playbackRate: playbackRate,

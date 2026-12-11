@@ -110,6 +110,11 @@ final class NotchWindowController: NSObject {
     func start() {
         guard !hasStarted else { return }
         hasStarted = true
+        Diagnostics.record(
+            "island",
+            "start collapsed=" + Diagnostics.points(layout.collapsedWindowSize.width)
+                + " crowded=" + Diagnostics.points(layout.crowdedWindowSize.width)
+        )
         panel.setFrame(layout.frame(forWindowSize: currentWindowSize), display: false)
         panel.orderFrontRegardless()
         startPointerTracking()
@@ -129,6 +134,15 @@ final class NotchWindowController: NSObject {
     /// Unfurls the neck just enough to announce a new track, then tucks it away
     /// again. Hovering the notch or opening the panel wins over the peek.
     func peek(_ track: NowPlayingTrack) {
+        #if DEBUG
+        if DebugSupport.wantsPeekTest {
+            print(
+                "PEEK_ENTRY targetExpanded=\(targetExpanded) expanded=\(model.isExpanded)"
+                    + " crowdingHiding=\(isCrowdingHiding)"
+                    + " inHot=\(layout.collapsedHotZone.contains(NSEvent.mouseLocation))"
+            )
+        }
+        #endif
         guard !targetExpanded, !model.isExpanded, !isCrowdingHiding else { return }
         guard !layout.collapsedHotZone.contains(NSEvent.mouseLocation) else { return }
 
@@ -191,6 +205,11 @@ final class NotchWindowController: NSObject {
         outsideSince = nil
         isAnimatingExpansion = true
         targetWindowSize = layout.expandedWindowSize(showingNowPlaying: model.track != nil)
+        Diagnostics.record(
+            "island",
+            "expand target=" + Diagnostics.points(targetWindowSize.width) + "x"
+                + Diagnostics.points(targetWindowSize.height)
+        )
         startFrameAnimation()
     }
 
@@ -212,6 +231,7 @@ final class NotchWindowController: NSObject {
         lastCollapsedAt = Date()
         isAnimatingExpansion = false
         targetWindowSize = layout.collapsedWindowSize
+        Diagnostics.record("island", "collapse force=" + String(force))
         updateCrowdingVisibility(expanded: false)
         startFrameAnimation()
     }
@@ -306,7 +326,16 @@ final class NotchWindowController: NSObject {
         let isCrowded = crowded ?? model.isMenuBarCrowded
         let isOpen = targetExpanded || (expanded ?? model.isExpanded)
         let shouldHide = isCrowded && !isOpen
-        let currentlyHidden = isCrowdingHiding
+        // The flag records intent and the frame records reality; either one means
+        // the compact bar is off screen. Deriving it from both keeps a desync from
+        // stranding the island at notch width with nothing left to move it back.
+        let currentlyHidden = isCrowdingHiding || targetWindowSize == layout.crowdedWindowSize
+
+        Diagnostics.record(
+            "island",
+            "visibility crowded=" + String(isCrowded) + " open=" + String(isOpen)
+                + " shouldHide=" + String(shouldHide) + " hidden=" + String(currentlyHidden)
+        )
 
         guard shouldHide != currentlyHidden else {
             cancelCrowdingDecision()
@@ -315,8 +344,15 @@ final class NotchWindowController: NSObject {
         scheduleCrowdingDecision(shouldHide: shouldHide)
     }
 
-    /// Waits 1 s before reacting, so a menu bar that briefly fills and clears
-    /// does not make the compact bar flicker in and out.
+    /// A menu bar that briefly fills and clears must not blink the compact bar, so
+    /// hiding waits a full second and swallows an app switch's transient.
+    ///
+    /// Showing is the half the user is waiting for: a new desktop, a closed menu,
+    /// a quit app. The monitor's hysteresis has already agreed twice by then, so
+    /// it only needs enough time to let the frame settle.
+    private static let hideDelay: TimeInterval = 1.0
+    private static let showDelay: TimeInterval = 0.25
+
     private func scheduleCrowdingDecision(shouldHide: Bool) {
         if crowdingDecisionTask != nil, pendingCrowdingShouldHide == shouldHide {
             return
@@ -324,8 +360,14 @@ final class NotchWindowController: NSObject {
 
         crowdingDecisionTask?.cancel()
         pendingCrowdingShouldHide = shouldHide
+        let delay = shouldHide ? Self.hideDelay : Self.showDelay
+        Diagnostics.record(
+            "island",
+            "decision scheduled hide=" + String(shouldHide)
+                + " delay=" + String(format: "%.2f", delay)
+        )
         crowdingDecisionTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             guard let self, !Task.isCancelled else { return }
             self.crowdingDecisionTask = nil
             guard let pending = self.pendingCrowdingShouldHide else { return }
@@ -342,6 +384,12 @@ final class NotchWindowController: NSObject {
 
     private func applyCrowdingVisibility(shouldHide: Bool) {
         let expected = model.isMenuBarCrowded && !(targetExpanded || model.isExpanded)
+        Diagnostics.record(
+            "island",
+            "apply hide=" + String(shouldHide) + " expected=" + String(expected)
+                + " crowded=" + String(model.isMenuBarCrowded)
+                + " expanded=" + String(model.isExpanded)
+        )
         guard expected == shouldHide else { return }
 
         if shouldHide {
@@ -350,14 +398,24 @@ final class NotchWindowController: NSObject {
 
             isCrowdingHiding = true
             targetWindowSize = layout.crowdedWindowSize
+            Diagnostics.record(
+                "island",
+                "retract to " + Diagnostics.points(layout.crowdedWindowSize.width)
+            )
             startFrameAnimation()
         } else {
             guard !targetExpanded, !model.isExpanded else { return }
             panel.ignoresMouseEvents = false
-            guard isCrowdingHiding else { return }
+            guard isCrowdingHiding || targetWindowSize == layout.crowdedWindowSize else {
+                return
+            }
 
             isCrowdingHiding = false
             targetWindowSize = layout.collapsedWindowSize
+            Diagnostics.record(
+                "island",
+                "restore to " + Diagnostics.points(layout.collapsedWindowSize.width)
+            )
             startFrameAnimation()
         }
     }
@@ -434,6 +492,12 @@ final class NotchWindowController: NSObject {
     @objc private func screenParametersDidChange() {
         layout = NotchLayout.current()
         model.updateLayout(layout)
+        Diagnostics.record(
+            "screen",
+            "parameters changed screen=" + Diagnostics.points(layout.screenFrame.width) + "x"
+                + Diagnostics.points(layout.screenFrame.height)
+                + " notch=" + Diagnostics.points(layout.notchWidth)
+        )
 
         cancelCrowdingDecision()
         animationTimer?.invalidate()
@@ -684,7 +748,18 @@ final class NotchWindowController: NSObject {
         // A crowded island retracts to the hardware notch and stays there as an
         // invisible, click-through window. Ordering it out made it pop back in a
         // frame late, which read as a flash on every app switch.
-        isCrowdingHiding = false
+        //
+        // The retracted state is deliberately not cleared here. The frame has just
+        // settled at notch width, and treating that as "shown again" was the bug
+        // behind an island that stayed invisible on a roomy desktop: the crowding
+        // verdict cleared later, saw nothing to restore, and the panel sat at the
+        // notch until an unrelated event happened to resize it.
+        Diagnostics.record(
+            "island",
+            "settled " + Diagnostics.points(currentWindowSize.width) + "x"
+                + Diagnostics.points(currentWindowSize.height)
+                + " retracted=" + String(isCrowdingHiding)
+        )
     }
 
     private func applyWindowSize(_ size: CGSize) {

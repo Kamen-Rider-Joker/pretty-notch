@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Darwin
 
 /// Detects whether the menu bar has enough free space for the compact island.
 ///
@@ -22,14 +23,18 @@ final class MenuBarSpaceMonitor {
         qos: .utility
     )
     private var timer: Timer?
+    private var spaceTimer: Timer?
     private var activationObserver: NSObjectProtocol?
+    private var spaceObserver: NSObjectProtocol?
     private var powerObservers: [NSObjectProtocol] = []
+    private var verificationTask: Task<Void, Never>?
     private var enabled = true
     private var isStarted = false
     private var isAsleep = false
     private var isQuerying = false
     private var lastCrowded = false
     private var lastTrusted: Bool?
+    private var lastSpace: String?
 
     /// Every tick is a handful of cross-process accessibility reads — the most
     /// expensive thing this app does while idle — and the menu bar only shifts
@@ -39,24 +44,61 @@ final class MenuBarSpaceMonitor {
     /// within ten seconds instead of five.
     private static let pollInterval: TimeInterval = 10
 
+    /// A desktop switch swaps the whole menu bar, so it needs its own trigger.
+    /// The fingerprint read is one SkyLight call with no cross-process traffic,
+    /// which is cheap enough to sample twice a second.
+    private static let spacePollInterval: TimeInterval = 0.5
+
+    /// Gaps between the re-reads that follow a menu bar change.
+    ///
+    /// A desktop switch keeps the outgoing space's menu bar on screen for the
+    /// first few hundred milliseconds, and the incoming app may not answer
+    /// accessibility queries yet. A single read taken then records the old
+    /// verdict, and the next one only comes with the ten second poll — which is
+    /// what made the island linger on a new, roomy desktop. Re-reading until two
+    /// verdicts agree costs one extra read in the normal case and settles as
+    /// soon as the menu bar does.
+    private static let verificationGaps: [TimeInterval] = [0.3, 0.45, 0.6, 0.9, 1.3, 1.8]
+
+    /// Inset of the first menu (the Apple menu) from the display's left edge.
+    private static let menuBarInset: CGFloat = 10
+
     func start() {
         guard !isStarted else { return }
         isStarted = true
 
         if enabled {
-            tick()
+            tick(reason: "launch")
             startTimer()
+            startSpaceTimer()
         }
 
         activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
             object: nil,
             queue: .main
+        ) { [weak self] notification in
+            let app =
+                notification.userInfo?[NSWorkspace.applicationUserInfoKey]
+                as? NSRunningApplication
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                guard let self, self.isStarted, self.enabled, !self.isAsleep else { return }
+                self.verify(reason: "activate " + (app?.localizedName ?? "?"))
+            }
+        }
+
+        // Not every desktop switch posts this notification, which is why the
+        // fingerprint timer exists as well. When it does arrive it is the
+        // earliest signal available.
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil,
+            queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 180_000_000)
                 guard let self, self.isStarted, self.enabled, !self.isAsleep else { return }
-                self.tick()
+                self.verify(reason: "space-notification")
             }
         }
 
@@ -67,9 +109,16 @@ final class MenuBarSpaceMonitor {
         isStarted = false
         isAsleep = false
         stopTimer()
+        stopSpaceTimer()
+        verificationTask?.cancel()
+        verificationTask = nil
         if let activationObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(activationObserver)
             self.activationObserver = nil
+        }
+        if let spaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver)
+            self.spaceObserver = nil
         }
         for observer in powerObservers {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
@@ -83,10 +132,13 @@ final class MenuBarSpaceMonitor {
         guard isStarted else { return }
 
         if isEnabled {
-            tick()
+            lastSpace = nil
+            tick(reason: "setting enabled")
             startTimer()
+            startSpaceTimer()
         } else {
             stopTimer()
+            stopSpaceTimer()
             publish(false)
         }
     }
@@ -95,7 +147,7 @@ final class MenuBarSpaceMonitor {
         guard timer == nil, !isAsleep else { return }
         let timer = Timer(timeInterval: Self.pollInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.tick()
+                self?.tick(reason: "ten second poll")
             }
         }
         timer.tolerance = 2.0
@@ -106,6 +158,23 @@ final class MenuBarSpaceMonitor {
     private func stopTimer() {
         timer?.invalidate()
         timer = nil
+    }
+
+    private func startSpaceTimer() {
+        guard spaceTimer == nil, !isAsleep else { return }
+        let timer = Timer(timeInterval: Self.spacePollInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.pollActiveSpace()
+            }
+        }
+        timer.tolerance = 0.15
+        RunLoop.main.add(timer, forMode: .common)
+        spaceTimer = timer
+    }
+
+    private func stopSpaceTimer() {
+        spaceTimer?.invalidate()
+        spaceTimer = nil
     }
 
     // MARK: - Sleep
@@ -150,14 +219,17 @@ final class MenuBarSpaceMonitor {
         guard isStarted, !isAsleep else { return }
         isAsleep = true
         stopTimer()
+        stopSpaceTimer()
     }
 
     private func resumeFromSleep() {
         guard isStarted, isAsleep else { return }
         isAsleep = false
         guard enabled else { return }
+        lastSpace = nil
         startTimer()
-        tick()
+        startSpaceTimer()
+        verify(reason: "wake")
     }
 
     func requestAccessibility() {
@@ -170,7 +242,11 @@ final class MenuBarSpaceMonitor {
 
     // MARK: - Sampling
 
-    private func tick() {
+    /// One read of both menu bar halves, published as soon as it lands.
+    ///
+    /// Returns nil when the read could not run: disabled, untrusted, or a
+    /// previous read is still in flight.
+    private func read(reason: String) async -> Bool? {
         #if DEBUG
         if DebugSupport.wantsTickLog {
             print("TICK crowded-check t=\(String(format: "%.2f", ProcessInfo.processInfo.systemUptime))")
@@ -181,44 +257,167 @@ final class MenuBarSpaceMonitor {
         if trusted != lastTrusted {
             lastTrusted = trusted
             onAccessibilityChanged?(trusted)
+            Diagnostics.record("crowd", "accessibility=" + String(trusted))
         }
 
         guard enabled, trusted else {
+            Diagnostics.record(
+                "crowd",
+                "read skipped reason=" + reason + " enabled=" + String(enabled)
+                    + " trusted=" + String(trusted)
+            )
             publish(false)
-            return
+            return nil
         }
-        guard !isQuerying else { return }
+        guard !isQuerying else {
+            Diagnostics.record("crowd", "read dropped reason=" + reason + " previous read in flight")
+            return nil
+        }
 
         let layout = NotchLayout.current()
         let screenFrame = layout.screenFrame
         let panelWidth = layout.collapsedWindowSize.width
-        let menuBarY = accessibilityMenuBarY(for: screenFrame)
+        let barOwner =
+            NSWorkspace.shared.menuBarOwningApplication
+            ?? NSWorkspace.shared.frontmostApplication
+        let menuBarOwner = barOwner?.processIdentifier
+        let ownerDescription =
+            barOwner.map { ($0.localizedName ?? "?") + "/" + String($0.processIdentifier) } ?? "nil"
         let pids = statusItemProcessIDs()
         let wasCrowded = lastCrowded
+        let trace = Diagnostics.isEnabled
 
         isQuerying = true
-        queue.async { [weak self] in
-            let crowded = Self.isCrowded(
-                screenFrame: screenFrame,
-                menuBarY: menuBarY,
-                panelWidth: panelWidth,
-                statusItemPIDs: pids,
-                wasCrowded: wasCrowded
-            )
-
-            Task { @MainActor in
-                guard let self else { return }
-                self.isQuerying = false
-                guard self.enabled else { return }
-                self.publish(crowded)
+        let sample: (crowded: Bool, detail: String) = await withCheckedContinuation {
+            (continuation: CheckedContinuation<(crowded: Bool, detail: String), Never>) in
+            queue.async {
+                let result = Self.measure(
+                    screenFrame: screenFrame,
+                    menuBarOwner: ownerDescription,
+                    menuBarOwnerPID: menuBarOwner,
+                    panelWidth: panelWidth,
+                    statusItemPIDs: pids,
+                    wasCrowded: wasCrowded,
+                    trace: trace
+                )
+                continuation.resume(returning: result)
             }
+        }
+        isQuerying = false
+
+        Diagnostics.record("crowd", "read reason=" + reason + " " + sample.detail)
+
+        guard enabled else { return nil }
+        publish(sample.crowded)
+        return sample.crowded
+    }
+
+    private func tick(reason: String) {
+        Task { @MainActor [weak self] in
+            _ = await self?.read(reason: reason)
+        }
+    }
+
+    /// Re-reads after a menu bar change until two verdicts in a row agree, so a
+    /// read taken mid-transition cannot decide the outcome on its own.
+    private func verify(reason: String) {
+        verificationTask?.cancel()
+        Diagnostics.record("crowd", "verify start reason=" + reason)
+        verificationTask = Task { @MainActor [weak self] in
+            var previous: Bool?
+            for (index, gap) in Self.verificationGaps.enumerated() {
+                try? await Task.sleep(nanoseconds: UInt64(gap * 1_000_000_000))
+                guard !Task.isCancelled else {
+                    Diagnostics.record("crowd", "verify cancelled reason=" + reason + " step=" + String(index))
+                    return
+                }
+                guard let self, self.isStarted, self.enabled, !self.isAsleep else { return }
+                let step = reason + " step" + String(index + 1)
+                guard let verdict = await self.read(reason: step) else { continue }
+                if verdict == previous {
+                    Diagnostics.record(
+                        "crowd",
+                        "verify settled reason=" + reason + " crowded=" + String(verdict)
+                            + " steps=" + String(index + 1)
+                    )
+                    self.verificationTask = nil
+                    return
+                }
+                previous = verdict
+            }
+            Diagnostics.record(
+                "crowd",
+                "verify exhausted reason=" + reason + " last=" + (previous.map { String($0) } ?? "nil")
+            )
+            self?.verificationTask = nil
         }
     }
 
     private func publish(_ crowded: Bool) {
         guard lastCrowded != crowded else { return }
         lastCrowded = crowded
+        Diagnostics.record("crowd", "publish crowded=" + String(crowded))
         onCrowdingChanged?(crowded)
+    }
+
+    // MARK: - Spaces
+
+    /// The window server's current space per display, as one comparable string.
+    ///
+    /// No public API exposes the active space, and
+    /// `NSWorkspace.activeSpaceDidChangeNotification` is not posted for every
+    /// desktop switch, so the fingerprint comes straight from SkyLight. If a
+    /// future system moves the symbol the monitor falls back to the notification
+    /// alone and degrades to the ten second poll.
+    private static let spaceFingerprint: (() -> String?)? = {
+        guard
+            let handle = dlopen(
+                "/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight",
+                RTLD_LAZY
+            ),
+            let connectionSymbol = dlsym(handle, "CGSMainConnectionID"),
+            let spacesSymbol = dlsym(handle, "CGSCopyManagedDisplaySpaces")
+        else { return nil }
+
+        let mainConnection = unsafeBitCast(
+            connectionSymbol,
+            to: (@convention(c) () -> UInt32).self
+        )
+        let managedSpaces = unsafeBitCast(
+            spacesSymbol,
+            to: (@convention(c) (UInt32) -> CFArray?).self
+        )
+
+        return {
+            guard let displays = managedSpaces(mainConnection()) as? [[String: Any]] else {
+                return nil
+            }
+            let current = displays.compactMap { display -> String? in
+                guard let space = display["Current Space"] as? [String: Any],
+                    let identifier = space["ManagedSpaceID"]
+                else { return nil }
+                return String(describing: identifier)
+            }
+            return current.isEmpty ? nil : current.joined(separator: ",")
+        }
+    }()
+
+    private func pollActiveSpace() {
+        guard let fingerprint = Self.spaceFingerprint?() else {
+            Diagnostics.record("space", "fingerprint unavailable")
+            stopSpaceTimer()
+            return
+        }
+        guard let previous = lastSpace else {
+            lastSpace = fingerprint
+            Diagnostics.record("space", "fingerprint baseline " + fingerprint)
+            return
+        }
+        guard previous != fingerprint else { return }
+
+        lastSpace = fingerprint
+        Diagnostics.record("space", "fingerprint " + previous + " -> " + fingerprint)
+        verify(reason: "space-fingerprint " + previous + "->" + fingerprint)
     }
 
     private func statusItemProcessIDs() -> [pid_t] {
@@ -235,89 +434,104 @@ final class MenuBarSpaceMonitor {
         }
     }
 
-    /// Converts the AppKit screen top to the top-left-origin coordinates used by AX.
-    private func accessibilityMenuBarY(for screenFrame: CGRect) -> CGFloat {
-        guard let primary = NSScreen.screens.first else { return 20 }
-        return primary.frame.maxY - (screenFrame.maxY - 20)
-    }
-
     // MARK: - Accessibility queries
 
-    nonisolated private static func isCrowded(
+    /// One measurement of both menu bar halves.
+    ///
+    /// The detail string is only built while tracing: it is the exact set of
+    /// numbers the verdict came from, which is what makes a wrong verdict
+    /// explainable after the fact instead of guessable.
+    nonisolated private static func measure(
         screenFrame: CGRect,
-        menuBarY: CGFloat,
+        menuBarOwner: String,
+        menuBarOwnerPID: pid_t?,
         panelWidth: CGFloat,
         statusItemPIDs: [pid_t],
-        wasCrowded: Bool
-    ) -> Bool {
-        guard let appMenuRight = appMenuRightEdge(screenFrame: screenFrame, menuBarY: menuBarY) else {
-            return false
-        }
-
+        wasCrowded: Bool,
+        trace: Bool
+    ) -> (crowded: Bool, detail: String) {
+        let menuWidth = appMenuWidth(menuBarOwnerPID: menuBarOwnerPID)
         let statusLeft = statusItemLeftEdge(screenFrame: screenFrame, pids: statusItemPIDs)
         let panelMinX = screenFrame.midX - panelWidth / 2
         let panelMaxX = screenFrame.midX + panelWidth / 2
+        let menuRight = menuWidth.map { screenFrame.minX + Self.menuBarInset + $0 }
         // Hysteresis: it takes only a 4 pt gap to declare the menu bar too full,
         // but 20 pt to clear the verdict again. Without it, the menu shifting a
         // few points while apps switch flips the verdict and blinks the island.
         let margin: CGFloat = wasCrowded ? 20 : 4
+        let byMenu = menuRight.map { $0 + margin > panelMinX } ?? false
+        let byStatus = statusLeft.map { $0 - margin < panelMaxX } ?? false
+        let crowded = byMenu || byStatus
 
-        if appMenuRight + margin > panelMinX {
-            return true
-        }
-        if let statusLeft, statusLeft - margin < panelMaxX {
-            return true
-        }
-        return false
+        guard trace else { return (crowded, "") }
+
+        return (
+            crowded,
+            "owner=" + menuBarOwner
+                + " menuWidth=" + points(menuWidth)
+                + " menuRight=" + points(menuRight)
+                + " panelMinX=" + points(panelMinX)
+                + " statusLeft=" + points(statusLeft)
+                + " panelMaxX=" + points(panelMaxX)
+                + " margin=" + points(margin)
+                + " byMenu=" + String(byMenu)
+                + " byStatus=" + String(byStatus)
+                + " wasCrowded=" + String(wasCrowded)
+                + " crowded=" + String(crowded)
+        )
     }
 
-    nonisolated private static func appMenuRightEdge(screenFrame: CGRect, menuBarY: CGFloat) -> CGFloat? {
-        let systemWide = AXUIElementCreateSystemWide()
+    nonisolated private static func points(_ value: CGFloat) -> String {
+        String(format: "%.0f", value)
+    }
+
+    nonisolated private static func points(_ value: CGFloat?) -> String {
+        value.map(points) ?? "nil"
+    }
+
+    /// Width of the menus the frontmost app puts on the bar.
+    ///
+    /// The bar belongs to the frontmost app of the current desktop, so its own
+    /// accessibility menu bar is the only measurement that follows a desktop
+    /// switch: hit testing a point in the bar is space blind, and it kept
+    /// answering with the menu bar of an app the user had already left, so the
+    /// verdict could never clear on a roomy desktop.
+    ///
+    /// Those items are not reported in screen coordinates. An app that is not
+    /// currently drawing the bar — and, in practice, most apps — answers with the
+    /// frames it last used, which can sit above the display or past its right
+    /// edge: IntelliJ put its bar at y -169 and x 10…772 while a 1800 pt display
+    /// showed the same items along the top. Only the span between the first and
+    /// the last item survives, and the bar always starts at the display's left
+    /// edge, so the span is what the collision test needs.
+    nonisolated private static func appMenuWidth(menuBarOwnerPID: pid_t?) -> CGFloat? {
+        guard let menuBarOwnerPID else { return nil }
+
+        let application = AXUIElementCreateApplication(menuBarOwnerPID)
         // A misbehaving app must not hold the utility queue for seconds. The
         // query is an optimization; a timeout simply reports "not crowded".
-        _ = AXUIElementSetMessagingTimeout(systemWide, 0.5)
-        let probeOffsets: [CGFloat] = [40, 80, 140, 220]
-
-        for offset in probeOffsets {
-            let probeX = screenFrame.minX + offset
-            var elementRef: AXUIElement?
-            let result = AXUIElementCopyElementAtPosition(
-                systemWide,
-                Float(probeX),
-                Float(menuBarY),
-                &elementRef
-            )
-            guard result == .success, let element = elementRef else { continue }
-
-            var current: AXUIElement? = element
-            for _ in 0..<8 {
-                guard let currentElement = current else { break }
-                if role(of: currentElement) == "AXMenuBar" {
-                    return menuBarRightEdge(currentElement)
-                }
-                if let parentValue = copyValue(currentElement, kAXParentAttribute as CFString) {
-                    current = unsafeBitCast(parentValue, to: AXUIElement.self)
-                } else {
-                    current = nil
-                }
-            }
+        _ = AXUIElementSetMessagingTimeout(application, 0.5)
+        guard let menuBarValue = copyValue(application, kAXMenuBarAttribute as CFString) else {
+            return nil
         }
-        return nil
+        return menuBarSpan(unsafeBitCast(menuBarValue, to: AXUIElement.self))
     }
 
-    nonisolated private static func menuBarRightEdge(_ menuBar: AXUIElement) -> CGFloat? {
+    /// Distance from the left edge of the first menu to the right edge of the last.
+    nonisolated private static func menuBarSpan(_ menuBar: AXUIElement) -> CGFloat? {
         guard let children = copyValue(menuBar, kAXChildrenAttribute as CFString) as? [AXUIElement] else {
             return nil
         }
 
-        var rightEdge: CGFloat = 0
-        var foundItem = false
+        var left = CGFloat.greatestFiniteMagnitude
+        var right = -CGFloat.greatestFiniteMagnitude
         for child in children {
             guard let frame = frame(of: child), frame.height > 0, frame.width > 0 else { continue }
-            rightEdge = max(rightEdge, frame.maxX)
-            foundItem = true
+            left = min(left, frame.minX)
+            right = max(right, frame.maxX)
         }
-        return foundItem ? rightEdge : nil
+        guard right > left else { return nil }
+        return right - left
     }
 
     nonisolated private static func statusItemLeftEdge(screenFrame: CGRect, pids: [pid_t]) -> CGFloat? {
@@ -359,10 +573,6 @@ final class MenuBarSpaceMonitor {
             }
         }
         return bestLeft
-    }
-
-    nonisolated private static func role(of element: AXUIElement) -> String? {
-        copyValue(element, kAXRoleAttribute as CFString) as? String
     }
 
     nonisolated private static func frame(of element: AXUIElement) -> CGRect? {

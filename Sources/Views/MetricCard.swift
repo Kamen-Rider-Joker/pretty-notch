@@ -19,6 +19,27 @@ struct MetricCard: View {
         return "百分之 \(Int(value.rounded()))"
     }
 
+    @ViewBuilder
+    private var number: some View {
+        #if DEBUG
+        if DebugSupport.wantsSegmentDigits {
+            SegmentDigits(text: displayValue, height: 27, color: Theme.primaryText)
+                .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 4 }
+        } else {
+            plainNumber
+        }
+        #else
+        plainNumber
+        #endif
+    }
+
+    private var plainNumber: some View {
+        Text(displayValue)
+            .font(.system(size: 26, weight: .semibold, design: .rounded))
+            .monospacedDigit()
+            .foregroundStyle(Theme.primaryText)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 5) {
@@ -40,10 +61,7 @@ struct MetricCard: View {
 
             HStack(alignment: .center, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 1) {
-                    Text(displayValue)
-                        .font(.system(size: 26, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(Theme.primaryText)
+                    number
                     if value != nil {
                         Text("%")
                             .font(.system(size: 11, weight: .medium, design: .rounded))

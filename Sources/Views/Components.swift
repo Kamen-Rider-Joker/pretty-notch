@@ -237,9 +237,11 @@ final class SpinningArtworkNSView: NSView {
     private func updateSpin() {
         if isSpinning {
             if disk.animation(forKey: "spin") == nil {
+                // A negative turn reads clockwise on screen: the layer geometry
+                // is y-up, so positive z rotation would spin the record backwards.
                 let spin = CABasicAnimation(keyPath: "transform.rotation.z")
                 spin.fromValue = 0
-                spin.toValue = 2 * Double.pi
+                spin.toValue = -2 * Double.pi
                 spin.duration = Self.turnDuration
                 spin.repeatCount = .infinity
                 spin.isRemovedOnCompletion = false

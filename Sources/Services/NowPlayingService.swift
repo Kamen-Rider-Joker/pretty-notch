@@ -37,7 +37,6 @@ final class NowPlayingService: NSObject {
         static let playbackRate = "kMRMediaRemoteNowPlayingInfoPlaybackRate"
         static let timestamp = "kMRMediaRemoteNowPlayingInfoTimestamp"
         static let artwork = "kMRMediaRemoteNowPlayingInfoArtworkData"
-        static let uniqueIdentifier = "kMRMediaRemoteNowPlayingInfoUniqueIdentifier"
         static let clientBundleIdentifier = "kMRMediaRemoteNowPlayingInfoClientBundleIdentifier"
     }
 
@@ -596,10 +595,15 @@ final class NowPlayingService: NSObject {
         let elapsed = max(0, doubleValue(info[Key.elapsed]) ?? 0)
         let playbackRate = max(0, doubleValue(info[Key.playbackRate]) ?? 1)
         let timestamp = dateValue(info[Key.timestamp]) ?? Date()
-        let uniqueIdentifier = stringValue(info[Key.uniqueIdentifier])
-        let fallbackID = [title, artist, album].joined(separator: "|")
-        let trackID = uniqueIdentifier.isEmpty ? fallbackID : uniqueIdentifier
         let sourceBundleID = stringValue(info[Key.clientBundleIdentifier])
+        // Same content-based identity as the adapter: a player may rewrite its
+        // now-playing item for an unchanged song, and the artwork must survive it.
+        let trackID = MediaRemoteAdapter.Snapshot.identity(
+            bundleIdentifier: sourceBundleID,
+            title: title,
+            artist: artist,
+            album: album
+        )
         let artworkData = dataValue(info[Key.artwork])
 
         let cachedArtwork = artworkCache.object(forKey: trackID as NSString)

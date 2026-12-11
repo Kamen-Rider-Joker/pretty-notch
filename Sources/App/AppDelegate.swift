@@ -18,8 +18,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBarController: MenuBarController!
     private var settingsWindowController: SettingsWindowController?
     private var cancellables: Set<AnyCancellable> = []
-    /// Last track id announced with a peek, so the first one after launch stays quiet.
-    private var lastAnnouncedTrackID: String?
+    /// Last *title + artist* announced with a peek, and the announcement that is
+    /// still waiting to fire.
+    ///
+    /// Track ids are not stable: the bundled adapter, the AppleScript fallback
+    /// and the QQ Music reader each mint their own, and MediaRemote's
+    /// `contentItemIdentifier` can be missing for a frame or two. Comparing ids
+    /// therefore unfurled the neck for a song that never changed, so the
+    /// decision is made on the text the user actually sees.
+    private var lastAnnouncedTrackKey: String?
+    private var pendingPeek: DispatchWorkItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         #if DEBUG
@@ -41,6 +49,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         model = AppModel()
+        Diagnostics.setEnabled(model.diagnosticsLogging)
+        Diagnostics.record("session", "launch")
         systemMonitor = SystemMonitor()
         menuBarSpaceMonitor = MenuBarSpaceMonitor()
         nowPlayingService = NowPlayingService()
@@ -92,14 +102,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .removeDuplicates { $0?.id == $1?.id }
             .sink { [weak self] track in
                 guard let self else { return }
-                self.refreshLyrics(for: track)
-
-                // Announce a *change* of track, never the first one after launch.
-                let previous = self.lastAnnouncedTrackID
-                self.lastAnnouncedTrackID = track?.id
-                if let track, let previous, previous != track.id {
-                    self.notchController.peek(track)
+                #if DEBUG
+                if DebugSupport.wantsTrackLog {
+                    let id = track?.id ?? "nil"
+                    let text = track.map { $0.title + "|" + $0.artist } ?? "nil"
+                    let source = track?.sourceName ?? "nil"
+                    print("TRACK id=" + id + " text=" + text + " source=" + source)
                 }
+                #endif
+                self.refreshLyrics(for: track)
+                self.announceTrackChange(track)
             }
             .store(in: &cancellables)
 
@@ -116,6 +128,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBarSpaceMonitor.setEnabled(model.hideWhenMenuBarCrowded)
         menuBarSpaceMonitor.start()
 
+        // The crowding check reads the menu bar through Accessibility, and macOS
+        // drops that grant whenever the locally signed binary changes. Without the
+        // prompt the feature silently degrades to "never crowded", which looks
+        // like the island ignoring a full menu bar.
+        if model.hideWhenMenuBarCrowded && !model.accessibilityGranted {
+            menuBarSpaceMonitor.requestAccessibility()
+        }
+
         #if DEBUG
         runDebugSnapshotIfRequested()
         if CommandLine.arguments.contains("--hover-test") {
@@ -123,6 +143,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if DebugSupport.wantsSleepCycle {
             runSleepCycle()
+        }
+        if DebugSupport.wantsPeekTest {
+            runPeekTest()
         }
         if CommandLine.arguments.contains("--test-playback") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
@@ -154,6 +177,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.8) { [weak self] in
             guard let self else { return }
             print("HOVER_TEST collapsed=\(!self.model.isExpanded)")
+            NSApp.terminate(nil)
+        }
+    }
+
+    /// Same song under a second identity, then a different song: only the second
+    /// step may unfurl the neck.
+    private func runPeekTest() {
+        model.updateNowPlaying(DebugSupport.makeDemoTrack())
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+            self.model.updateNowPlaying(DebugSupport.demoTrack(withID: "peek-test-other-id"))
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+            print("PEEK_TEST identity-flip peeked=\(self.model.peekingTrack != nil)")
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) {
+            self.model.updateNowPlaying(DebugSupport.makeSecondDemoTrack())
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.6) {
+            let hot = self.model.layout.collapsedHotZone
+            let pointer = NSEvent.mouseLocation
+            print(
+                "PEEK_TEST at-3.6 peeked=\(self.model.peekingTrack != nil)"
+                    + " expanded=\(self.model.isExpanded) hot=\(hot) pointer=\(pointer)"
+                    + " in-hot=\(hot.contains(pointer))"
+            )
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4.2) {
+            let peeked = self.model.peekingTrack
+            let title = peeked?.title ?? "-"
+            print("PEEK_TEST new-song peeked=\(peeked != nil) title=\(title)")
             NSApp.terminate(nil)
         }
     }
@@ -327,6 +380,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         settingsWindowController?.showWindow(nil)
         settingsWindowController?.window?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Unfurls the neck only when the song the user is looking at changes.
+    ///
+    /// Two things can make an unchanged song look new: the id flipping between
+    /// readers, and a reader publishing a half-filled snapshot that it corrects
+    /// a moment later. So the comparison uses title + artist, an empty title is
+    /// ignored outright, and the peek waits for the new song to still be the
+    /// current one before it fires — a flap back to the old song cancels it.
+    private func announceTrackChange(_ track: NowPlayingTrack?) {
+        guard let track, !track.title.isEmpty else { return }
+
+        let key = track.title + "|" + track.artist
+        #if DEBUG
+        if DebugSupport.wantsPeekTest {
+            print("ANNOUNCE key=" + key + " previous=" + (lastAnnouncedTrackKey ?? "nil"))
+        }
+        #endif
+        guard key != lastAnnouncedTrackKey else { return }
+
+        let previous = lastAnnouncedTrackKey
+        lastAnnouncedTrackKey = key
+        pendingPeek?.cancel()
+        pendingPeek = nil
+
+        // The first track after launch has nothing to be compared against.
+        guard previous != nil else { return }
+
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.lastAnnouncedTrackKey == key else { return }
+            self.pendingPeek = nil
+            self.notchController.peek(track)
+        }
+        pendingPeek = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
     }
 
     private func refreshLyrics(for track: NowPlayingTrack?) {

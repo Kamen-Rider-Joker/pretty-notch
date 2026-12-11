@@ -54,6 +54,44 @@ enum DebugSupport {
         CommandLine.arguments.contains("--sleep-cycle")
     }
 
+    /// Exercises the new-song announcement: the same song under a different
+    /// identity must stay quiet, a genuinely different title must peek.
+    static var wantsPeekTest: Bool {
+        CommandLine.arguments.contains("--peek-test")
+    }
+
+    /// Prints every published track with its identity, so identity churn from
+    /// the real players can be observed instead of guessed at.
+    static var wantsTrackLog: Bool {
+        CommandLine.arguments.contains("--log-tracks")
+    }
+
+    /// Renders the metric numbers as a seven-segment readout, so the face can be
+    /// judged in place before it turns into a setting.
+    static var wantsSegmentDigits: Bool {
+        CommandLine.arguments.contains("--segment-digits")
+    }
+
+    /// The demo track under another id, which is exactly what the fallback
+    /// readers produce for a song that never changed.
+    static func demoTrack(withID id: String) -> NowPlayingTrack {
+        let track = makeDemoTrack()
+        return NowPlayingTrack(
+            id: id,
+            title: track.title,
+            artist: track.artist,
+            album: track.album,
+            duration: track.duration,
+            elapsedAtReference: track.elapsedAtReference,
+            referenceDate: track.referenceDate,
+            playbackRate: track.playbackRate,
+            artwork: track.artwork,
+            tint: track.tint,
+            sourceBundleID: track.sourceBundleID,
+            sourceName: track.sourceName
+        )
+    }
+
     /// Forces dark appearance for a snapshot so the dark palette can be reviewed
     /// without flipping the whole system appearance.
     static var wantsDarkSnapshot: Bool {
