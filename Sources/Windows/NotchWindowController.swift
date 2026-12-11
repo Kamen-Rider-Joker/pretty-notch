@@ -382,13 +382,18 @@ final class NotchWindowController: NSObject {
     /// animation's own settling time.
     private static let hideDelay: TimeInterval = 0.3
 
-    /// Bringing the strip back is the half that flickers. Hiding is what the
-    /// menu bar needs, so it happens as soon as the verdict is in; coming back is
-    /// only noticed when it happens while the user is still moving, so it waits
-    /// long enough that tabbing through a roomy app on the way to a crowded one
-    /// never shows it. Landing somewhere and staying there still restores it in
-    /// about four seconds.
-    private static let showDelay: TimeInterval = 0.25
+    /// Hiding is critical, showing is cosmetic, so the two are priced differently.
+    ///
+    /// The island covers status items, which is why it hides within a third of a
+    /// second. Bringing the strip back is a bonus nobody is waiting for, and it is
+    /// the half that flickers: alternate between a crowded app and a roomy one —
+    /// even slowly — and an immediate restore makes the island open and close on
+    /// every switch, forever. A restore that needs five seconds of *continuous*
+    /// roominess never happens in that pattern, because the next crowded verdict
+    /// cancels it, so alternating produces exactly one move instead of two per
+    /// switch. Hovering the notch still brings the panel back at once, because
+    /// that is a deliberate action rather than a side effect of switching.
+    private static let showDelay: TimeInterval = 5.0
 
     private func scheduleCrowdingDecision(shouldHide: Bool) {
         if crowdingDecisionTask != nil, pendingCrowdingShouldHide == shouldHide {
