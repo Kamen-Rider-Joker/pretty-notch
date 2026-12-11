@@ -45,14 +45,6 @@ final class MenuBarSpaceMonitor {
     private var lastTrusted: Bool?
     private var lastSpace: String?
 
-    /// Every tick is a handful of cross-process accessibility reads — the most
-    /// expensive thing this app does while idle — and the menu bar only shifts
-    /// when an app changes or a status item appears. Ten seconds plus the
-    /// activation tick below covers both at half the idle cost of the old
-    /// 4.5 s cadence; the only price is noticing a pure status-item change
-    /// within ten seconds instead of five.
-    private static let pollInterval: TimeInterval = 10
-
     /// A desktop switch swaps the whole menu bar, so it needs its own trigger.
     /// The fingerprint read is one SkyLight call with no cross-process traffic,
     /// which is cheap enough to sample twice a second.
@@ -90,7 +82,6 @@ final class MenuBarSpaceMonitor {
 
         if enabled {
             tick(reason: "launch")
-            startTimer()
             startSpaceTimer()
         }
 
@@ -159,7 +150,6 @@ final class MenuBarSpaceMonitor {
         if isEnabled {
             lastSpace = nil
             tick(reason: "setting enabled")
-            startTimer()
             startSpaceTimer()
         } else {
             stopTimer()
@@ -168,18 +158,12 @@ final class MenuBarSpaceMonitor {
         }
     }
 
-    private func startTimer() {
-        guard timer == nil, !isAsleep else { return }
-        let timer = Timer(timeInterval: Self.pollInterval, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.tick(reason: "ten second poll")
-            }
-        }
-        timer.tolerance = 2.0
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
-    }
-
+    /// There is no fixed poll. The menu bar only changes when the app in front
+    /// changes or a desktop changes, and both of those have their own trigger, so
+    /// a timer here would exist purely to race them: a ten second tick landing in
+    /// the middle of a switch is exactly what used to judge a half-switched bar.
+    /// The cost is that a status item that appears or disappears with no switch
+    /// at all is noticed at the next switch instead of within ten seconds.
     private func stopTimer() {
         timer?.invalidate()
         timer = nil
@@ -252,7 +236,6 @@ final class MenuBarSpaceMonitor {
         isAsleep = false
         guard enabled else { return }
         lastSpace = nil
-        startTimer()
         startSpaceTimer()
         verify(reason: "wake")
     }
@@ -356,16 +339,12 @@ final class MenuBarSpaceMonitor {
         return sample.crowded
     }
 
-    /// Even the background poll goes through verification, and it keeps quiet
-    /// while a switch is still settling: a poll that lands in the middle of one
-    /// used to cancel the switch's own check and decide on a half-switched bar.
+    /// A one-off check, used at launch, on wake and when the setting is turned on.
+    /// It stands down if a switch is settling, for the same reason the old poll
+    /// did: a read taken mid-switch measures the bar that is on its way out.
     private func tick(reason: String) {
-        // Never interrupt a switch: not while its settle timer is running, and not
-        // while its verification is in flight. A poll that fired 0.3 s into a
-        // switch used to cancel that switch's own check and judge the menu bar on
-        // its way out — the exact collision that made the island move mid-switch.
         guard activationTask == nil, verificationTask == nil else {
-            Diagnostics.record("crowd", "poll skipped reason=" + reason + " switch in flight")
+            Diagnostics.record("crowd", "check skipped reason=" + reason + " switch in flight")
             return
         }
         scheduleVerify(reason: reason, delay: 0)
