@@ -32,8 +32,6 @@ final class MenuBarSpaceMonitor {
     /// switches costs one and none of them is judged mid-transition.
     private var activationTask: Task<Void, Never>?
     private var pendingVerifyDeadline: CFTimeInterval = 0
-    /// A trigger that arrived while a verification was already running.
-    private var verifyQueued = false
 
     private var enabled = true
     private var isStarted = false
@@ -63,21 +61,25 @@ final class MenuBarSpaceMonitor {
     /// soon as the menu bar does.
     private static let verificationGaps: [TimeInterval] = [0.3, 0.45, 0.6, 0.9, 1.3, 1.8]
 
-    /// How long the user has to stay on an app before that app's menu bar is
-    /// judged — one value for app switches and desktop switches alike.
+    /// How long the switching has to be over before anything is judged — one
+    /// value for app switches and desktop switches alike.
     ///
-    /// It has to be longer than the interval of the switching itself, or every
-    /// app passed through gets its own verdict and the island follows each one:
-    /// tab through a roomy app on the way to a crowded one and it reopens for the
-    /// former and hides again for the latter. Measured switches here were about
-    /// two seconds apart, so this is 2.5.
+    /// This is the anti-flicker rule: while the user is moving, nothing is read,
+    /// nothing is decided and the island keeps the state it had. A judgment that
+    /// was already running when the next switch arrived is aborted, because it is
+    /// measuring an app that is no longer in front. Only after two seconds of
+    /// stillness does one judgment run, about the app the user actually landed on.
+    ///
+    /// The price is that a crowded menu bar stays partly covered for those two
+    /// seconds after a switch. That was measured as the better trade: the island
+    /// appearing and disappearing twice is far more noticeable than it lingering.
     ///
     /// The incoming app's menus, status items and desktop all land within the
     /// first second, so a read taken earlier sees the bar that is on its way out.
     /// Nothing is read or published during this window: the island keeps the
     /// state it had before the switch, and the verdict that lands afterwards is
     /// the only one that moves it. A burst of switches keeps only the last.
-    private static let switchSettleDelay: TimeInterval = 1.2
+    private static let switchSettleDelay: TimeInterval = 2.0
 
     /// Inset of the first menu (the Apple menu) from the display's left edge.
     private static let menuBarInset: CGFloat = 10
@@ -374,6 +376,15 @@ final class MenuBarSpaceMonitor {
         if activationTask != nil, deadline <= pendingVerifyDeadline { return }
 
         activationTask?.cancel()
+        // The judgement in flight is measuring an app the user has already left,
+        // so it is aborted rather than finished: its answer is about the past.
+        // Nothing is queued either — the wait below starts over, and whatever app
+        // the user ends up on is judged once, after the switching has stopped.
+        if verificationTask != nil {
+            Diagnostics.record("crowd", "verify aborted reason=" + reason)
+            verificationTask?.cancel()
+            verificationTask = nil
+        }
         pendingVerifyDeadline = deadline
         guard delay > 0 else {
             activationTask = nil
@@ -401,9 +412,8 @@ final class MenuBarSpaceMonitor {
     /// never landed. Staleness is handled where it belongs instead: a verdict is
     /// thrown away if the app in front is no longer the app it measured.
     private func verify(reason: String) {
-        if verificationTask != nil {
-            verifyQueued = true
-            Diagnostics.record("crowd", "verify queued reason=" + reason)
+        guard verificationTask == nil else {
+            Diagnostics.record("crowd", "verify skipped reason=" + reason + " one in flight")
             return
         }
         Diagnostics.record("crowd", "verify start reason=" + reason)
@@ -415,9 +425,6 @@ final class MenuBarSpaceMonitor {
 
     private func finishVerification() {
         verificationTask = nil
-        guard verifyQueued else { return }
-        verifyQueued = false
-        verify(reason: "queued")
     }
 
     private func runVerification(reason: String) async {
