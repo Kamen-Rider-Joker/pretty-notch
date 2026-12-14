@@ -2,17 +2,20 @@
 
 PROJECT := PrettyNotch.xcodeproj
 SCHEME := PrettyNotch
-VERSION := 1.6.1
+VERSION := 1.6.2
 DEBUG_BUILD := build
 RELEASE_BUILD := build-release
+# Local self-signed identity keeps the Accessibility grant across rebuilds; a
+# machine without it falls back to ad-hoc and builds just fine.
+SIGN_IDENTITY ?= $(shell security find-identity -v -p codesigning | grep -q "PrettyNotch Dev" && echo "PrettyNotch Dev" || echo "-")
 
 build:
 	xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration Debug \
-		-derivedDataPath $(DEBUG_BUILD) CODE_SIGNING_ALLOWED=NO build
+		-derivedDataPath $(DEBUG_BUILD) CODE_SIGN_IDENTITY="$(SIGN_IDENTITY)" build
 
 release:
 	xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration Release \
-		-derivedDataPath $(RELEASE_BUILD) build
+		-derivedDataPath $(RELEASE_BUILD) CODE_SIGN_IDENTITY="$(SIGN_IDENTITY)" build
 
 dist: release
 	mkdir -p dist

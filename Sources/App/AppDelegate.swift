@@ -129,11 +129,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBarSpaceMonitor.start()
 
         // The crowding check reads the menu bar through Accessibility, and macOS
-        // drops that grant whenever the locally signed binary changes. Without the
-        // prompt the feature silently degrades to "never crowded", which looks
-        // like the island ignoring a full menu bar.
+        // never grants that inline and forgets a denial, so asking on every launch
+        // is a nag. Ask once per build; the panel and Settings keep their own way in.
         if model.hideWhenMenuBarCrowded && !model.accessibilityGranted {
-            menuBarSpaceMonitor.requestAccessibility()
+            requestAccessibilityOnce()
         }
 
         #if DEBUG
@@ -436,6 +435,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             )
         else { return }
         NSWorkspace.shared.open(url)
+    }
+
+    /// shortcut: one prompt per build number, upgrade if the pane stops being reachable
+    private func requestAccessibilityOnce() {
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
+        let key = "accessibilityPromptedBuild"
+        guard UserDefaults.standard.string(forKey: key) != build else { return }
+        UserDefaults.standard.set(build, forKey: key)
+        menuBarSpaceMonitor.requestAccessibility()
     }
 
     private func showAboutPanel() {

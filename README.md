@@ -39,10 +39,10 @@ make build
 # 直接启动
 make run
 
-# Release 构建（ad-hoc 签名，位于 build-release）
+# Release 构建（有本地证书就用它签名，否则 ad-hoc；位于 build-release）
 make release
 
-# 生成可分发的 zip（dist/PrettyNotch-1.6.1-macOS.zip）
+# 生成可分发的 zip（dist/PrettyNotch-1.6.2-macOS.zip）
 make dist
 ```
 
