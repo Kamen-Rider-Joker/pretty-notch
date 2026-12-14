@@ -88,6 +88,14 @@ final class NotchWindowController: NSObject {
         isAnimatingExpansion = true
         startFrameAnimation()
     }
+
+    /// Same hold, for the AI announcement tab.
+    func debugShowAgentPeek(_ agent: AgentActivity) {
+        model.beginAgentPeek(agent)
+        targetWindowSize = layout.peekWindowSize
+        isAnimatingExpansion = true
+        startFrameAnimation()
+    }
     #endif
 
     init(model: AppModel) {
@@ -147,7 +155,7 @@ final class NotchWindowController: NSObject {
         panel.orderOut(nil)
     }
 
-    // MARK: - Track peek
+    // MARK: - Announcement peek
 
     /// Unfurls the neck just enough to announce a new track, then tucks it away
     /// again. Hovering the notch or opening the panel wins over the peek.
@@ -161,10 +169,35 @@ final class NotchWindowController: NSObject {
             )
         }
         #endif
-        guard !targetExpanded, !model.isExpanded, !isCrowdingHiding else { return }
-        guard !layout.collapsedHotZone.contains(NSEvent.mouseLocation) else { return }
-
+        guard canUnfurlPeek() else { return }
         model.beginPeek(track)
+        unfurlPeek()
+    }
+
+    /// The same tab, for a local AI tool that just picked up a new turn.
+    func peek(agent: AgentActivity) {
+        #if DEBUG
+        if CommandLine.arguments.contains("--log-agents") {
+            print(
+                "AGENT_PEEK can=" + String(canUnfurlPeek())
+                    + " expanded=" + String(model.isExpanded)
+                    + " targetExpanded=" + String(targetExpanded)
+                    + " crowdingHiding=" + String(isCrowdingHiding)
+                    + " hot=" + String(layout.collapsedHotZone.contains(NSEvent.mouseLocation))
+            )
+        }
+        #endif
+        guard canUnfurlPeek() else { return }
+        model.beginAgentPeek(agent)
+        unfurlPeek()
+    }
+
+    private func canUnfurlPeek() -> Bool {
+        guard !targetExpanded, !model.isExpanded, !isCrowdingHiding else { return false }
+        return !layout.collapsedHotZone.contains(NSEvent.mouseLocation)
+    }
+
+    private func unfurlPeek() {
         targetWindowSize = layout.peekWindowSize
         isAnimatingExpansion = true
         startFrameAnimation()
@@ -181,7 +214,7 @@ final class NotchWindowController: NSObject {
     }
 
     private func endPeek() {
-        guard model.peekingTrack != nil else { return }
+        guard model.peekingTrack != nil || model.peekingAgent != nil else { return }
         cancelPeek()
         guard !targetExpanded else { return }
 
@@ -505,7 +538,9 @@ final class NotchWindowController: NSObject {
         let target =
             targetExpanded
             ? layout.expandedWindowSize(showingNowPlaying: model.track != nil)
-            : (model.peekingTrack != nil ? layout.peekWindowSize : layout.collapsedWindowSize)
+            : (model.peekingTrack != nil || model.peekingAgent != nil
+                ? layout.peekWindowSize
+                : layout.collapsedWindowSize)
 
         guard !model.reduceMotion else {
             currentWindowSize = target

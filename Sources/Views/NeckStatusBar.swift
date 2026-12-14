@@ -22,6 +22,12 @@ struct NeckStatusBar: View {
         max(0, (width - model.layout.notchWidth) / 2)
     }
 
+    /// Height of the compact bar, which is also the distance a wing travels
+    /// when the AI badge reels to the next tool.
+    private var barHeight: CGFloat {
+        max(model.layout.notchHeight, 34)
+    }
+
     /// Collapsed playback hands the left wing to the album cover. Expanded, the
     /// card already shows a large cover, so the wing goes back to the numbers.
     private var showsArtwork: Bool {
@@ -34,8 +40,8 @@ struct NeckStatusBar: View {
                 .frame(width: max(0, wingWidth - Wings.inset), alignment: .leading)
                 .padding(.leading, Wings.inset)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("CPU 与 GPU 使用率")
-                .accessibilityValue(gpuText.map { "\(cpuText)，\($0)" } ?? cpuText)
+                .accessibilityLabel(leftWingLabel)
+                .accessibilityValue(leftWingValue)
                 .accessibilityHidden(showsArtwork)
 
             Spacer(minLength: 0)
@@ -48,15 +54,78 @@ struct NeckStatusBar: View {
                 .accessibilityValue(rightWingValue)
                 .padding(.trailing, Wings.inset)
         }
-        .frame(width: max(0, width), height: max(model.layout.notchHeight, 34))
+        .frame(width: max(0, width), height: barHeight)
         .accessibilityElement(children: .contain)
+    }
+
+    // MARK: - Reel
+
+    /// How the wings move when the badge switches between two running tools.
+    ///
+    /// The outgoing pair leaves through the top edge while the next one rises
+    /// from the island's bottom edge; both wings ride the same animation so the
+    /// two halves never peel apart. The window clips both ends, which is why the
+    /// transition only has to move the content its own height.
+    private enum AgentReel {
+        /// Ease-in-out rather than a spring: a reel should pick up gently and
+        /// land without a bounce, and the two wings must share one timing.
+        static let animation = Animation.easeInOut(duration: 0.45)
+
+        /// No cross-fade: the two wings travel as one strip, so the outgoing pair
+        /// is clipped by the top edge exactly as the next pair clears the bottom.
+        static let transition = AnyTransition.asymmetric(
+            insertion: .move(edge: .bottom),
+            removal: .move(edge: .top)
+        )
     }
 
     // MARK: - Wings
 
+    /// What the two wings are saying about a local AI turn: the left one is the
+    /// tool, the right one its state. Metrics only return once nothing is left.
+    private enum AgentWing {
+        case running(AgentActivity)
+        case completed(AgentActivity)
+
+        var kind: AgentKind {
+            switch self {
+            case .running(let agent), .completed(let agent): return agent.kind
+            }
+        }
+
+        var isCompleted: Bool {
+            if case .completed = self { return true }
+            return false
+        }
+    }
+
+    private var agentWing: AgentWing? {
+        guard model.showAgentActivity, !model.isExpanded else { return nil }
+        if let agent = model.displayedAgent { return .running(agent) }
+        if let agent = model.completedAgent { return .completed(agent) }
+        return nil
+    }
+
     @ViewBuilder
     private var leftWing: some View {
-        if let track = model.track, showsArtwork {
+        if let wing = agentWing {
+            ZStack {
+                ZStack {
+                    Circle()
+                        .fill(wing.kind.brandColor.opacity(0.16))
+                        .frame(width: 30, height: 30)
+
+                    AgentMark(kind: wing.kind, size: 18)
+                }
+                .frame(height: barHeight)
+                // Only a different tool changes what the wings show: two sessions of
+                // the same tool look identical, so reeling between them would read as
+                // a stutter for no new information.
+                .id(wing.kind.rawValue)
+                .transition(AgentReel.transition)
+            }
+            .animation(AgentReel.animation, value: wing.kind.rawValue)
+        } else if let track = model.track, showsArtwork {
             if let artwork = track.artwork {
                 SpinningArtworkView(
                     image: artwork,
@@ -77,11 +146,11 @@ struct NeckStatusBar: View {
         }
     }
 
-    /// Music takes over the whole right wing: while a track is loaded the two
-    /// metric rows give way to a single centred waveform.
     @ViewBuilder
     private var rightWing: some View {
-        if let track = model.track, !model.isExpanded {
+        if let wing = agentWing {
+            agentState(wing)
+        } else if let track = model.track, !model.isExpanded {
             waveform(track)
         } else {
             VStack(alignment: .leading, spacing: 1) {
@@ -103,6 +172,90 @@ struct NeckStatusBar: View {
                     )
                 }
             }
+        }
+    }
+
+    /// The right half of the AI pair: the chosen running cue while the turn
+    /// works, a check for the moment after the last task ends.
+    @ViewBuilder
+    private func agentState(_ wing: AgentWing) -> some View {
+        ZStack {
+            switch wing {
+            case .running(let agent):
+                ZStack {
+                    agentRunningAnimation(agent)
+                        .frame(height: barHeight)
+                        .id(agent.kind.rawValue)
+                        .transition(AgentReel.transition)
+                }
+                .animation(AgentReel.animation, value: agent.kind.rawValue)
+            case .completed(let agent):
+                Image(systemName: "checkmark")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(agent.kind.brandColor)
+                    .frame(width: 20, height: 20)
+                    .transition(.scale(scale: 0.45).combined(with: .opacity))
+            }
+        }
+        .frame(width: 20, height: 20)
+        .animation(.spring(response: 0.34, dampingFraction: 0.62), value: wing.isCompleted)
+    }
+
+    /// The running cue, in the style picked in settings.
+    @ViewBuilder
+    private func agentRunningAnimation(_ agent: AgentActivity) -> some View {
+        switch model.agentAnimationStyle {
+        case .dots:
+            AgentThinkingDotsView(
+                color: NSColor(agent.kind.brandColor),
+                isAnimating: !model.reduceMotion
+            )
+            .frame(width: 30, height: 14)
+        case .comet:
+            AgentCometView(
+                color: NSColor(agent.kind.brandColor),
+                isAnimating: !model.reduceMotion
+            )
+            .frame(width: 22, height: 22)
+        case .wave:
+            WaveformView(
+                isPlaying: true,
+                color: agent.kind.brandColor,
+                style: .bars,
+                barCount: 5,
+                animated: !model.reduceMotion
+            )
+            .frame(width: 32, height: 14)
+        case .glow:
+            AgentGlowView(
+                color: NSColor(agent.kind.brandColor),
+                isAnimating: !model.reduceMotion
+            )
+            .frame(width: 24, height: 24)
+        case .sonar:
+            AgentSonarView(
+                color: NSColor(agent.kind.brandColor),
+                isAnimating: !model.reduceMotion
+            )
+            .frame(width: 22, height: 22)
+        case .nebula:
+            AgentNebulaView(
+                color: NSColor(agent.kind.brandColor),
+                isAnimating: !model.reduceMotion
+            )
+            .frame(width: 26, height: 26)
+        case .rings:
+            AgentRingsView(
+                color: NSColor(agent.kind.brandColor),
+                isAnimating: !model.reduceMotion
+            )
+            .frame(width: 26, height: 26)
+        case .plasma:
+            AgentPlasmaView(
+                color: NSColor(agent.kind.brandColor),
+                isAnimating: !model.reduceMotion
+            )
+            .frame(width: 26, height: 26)
         }
     }
 
@@ -207,11 +360,30 @@ struct NeckStatusBar: View {
 
     // MARK: - Accessibility
 
+    private var leftWingLabel: String {
+        if agentWing != nil { return "AI 任务" }
+        return model.track != nil && showsArtwork ? "正在播放" : "CPU 与 GPU 使用率"
+    }
+
+    private var leftWingValue: String {
+        if let wing = agentWing { return wing.kind.displayName }
+        return gpuText.map { "\(cpuText)，\($0)" } ?? cpuText
+    }
+
     private var rightWingLabel: String {
-        model.track == nil ? model.primaryWingContent.title : "正在播放"
+        if agentWing != nil { return "AI 任务状态" }
+        return model.track == nil ? model.primaryWingContent.title : "正在播放"
     }
 
     private var rightWingValue: String {
+        if let wing = agentWing {
+            switch wing {
+            case .running(let agent):
+                return agent.title.isEmpty ? "正在执行" : "正在执行，\(agent.title)"
+            case .completed(let agent):
+                return agent.title.isEmpty ? "已完成" : "已完成，\(agent.title)"
+            }
+        }
         if let track = model.track {
             let state = track.isPlaying ? "" : "，已暂停"
             return "\(track.title)，\(track.artist)\(state)"

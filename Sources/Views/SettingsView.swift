@@ -57,12 +57,15 @@ struct SettingsView: View {
                         menuBarSection
                     }
                     GridRow {
+                        aiSection
                         musicSection
-                        performanceSection
                     }
                     GridRow {
-                        diagnosticsSection
-                        aboutSection
+                        performanceSection
+                        VStack(spacing: Metrics.rowSpacing) {
+                            diagnosticsSection
+                            aboutSection
+                        }
                     }
                 }
             }
@@ -144,6 +147,75 @@ struct SettingsView: View {
                     values: WingContent.allCases.map { ($0.title, $0) }
                 )
             }
+        }
+    }
+
+    /// Everything that decides whether and how the wings speak for a local AI
+    /// turn. The master switch sits in the card header, the way a macOS pane
+    /// heads a feature, which leaves the three choices below it one glance apart.
+    private var aiSection: some View {
+        settingsSection(
+            title: "AI 任务",
+            subtitle: "开始执行时刘海下探提示一次；读取本机会话文件，不联网；多个任务每 3.5 秒轮换。",
+            headerAccessory: AnyView(
+                Toggle("显示 AI 任务状态", isOn: $model.showAgentActivity)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .accessibilityLabel(Text("显示 AI 任务状态"))
+                    .help("关闭后停止读取本机会话，刘海完全回到系统读数")
+            )
+        ) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .center, spacing: 10) {
+                    Text(model.enabledAgentKinds.isEmpty ? "未选择工具" : "监控工具")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(
+                            model.enabledAgentKinds.isEmpty ? Theme.peach : Color.secondary
+                        )
+
+                    Spacer(minLength: 8)
+
+                    HStack(spacing: 6) {
+                        ForEach(AgentKind.monitored) { kind in
+                            AgentToolChip(
+                                kind: kind,
+                                isOn: model.enabledAgentKinds.contains(kind)
+                            ) {
+                                model.toggleAgentKind(kind)
+                            }
+                        }
+                    }
+                }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("进行中动效")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+
+                    HStack(spacing: 12) {
+                        Picker("进行中动效", selection: $model.agentAnimationStyle) {
+                            ForEach(AgentAnimationStyle.allCases) { style in
+                                Text(style.title).tag(style)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .controlSize(.small)
+                        .fixedSize()
+
+                        Spacer(minLength: 4)
+
+                        AgentAnimationPreview(
+                            style: model.agentAnimationStyle,
+                            isAnimating: model.showAgentActivity && !model.reduceMotion
+                        )
+                    }
+                }
+            }
+            .disabled(!model.showAgentActivity)
+            .opacity(model.showAgentActivity ? 1 : 0.45)
         }
     }
 
@@ -611,5 +683,121 @@ private struct ResetIconCell: View {
         .onHover { isHovering = $0 }
         .accessibilityLabel(Text("恢复默认图标"))
         .help("恢复默认图标")
+    }
+}
+
+/// One tool the wings may speak for. Selected reads as a filled brand capsule so
+/// the row answers "which of these are on" without a second label.
+private struct AgentToolChip: View {
+    let kind: AgentKind
+    let isOn: Bool
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                AgentMark(kind: kind, size: 12, color: kind.adaptiveBrandColor)
+                    .opacity(isOn ? 1 : 0.45)
+
+                Text(kind.shortName)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(isOn ? Color.primary : Color.secondary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 26)
+            .background(
+                Capsule().fill(
+                    isOn
+                        ? kind.adaptiveBrandColor.opacity(0.14)
+                        : Color.primary.opacity(isHovering ? 0.08 : 0.045)
+                )
+            )
+            .overlay(
+                Capsule().stroke(
+                    isOn
+                        ? kind.adaptiveBrandColor.opacity(0.5)
+                        : Color(nsColor: .separatorColor).opacity(0.55),
+                    lineWidth: isOn ? 1 : 0.7
+                )
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .accessibilityLabel(Text(kind.displayName))
+        .accessibilityValue(Text(isOn ? "显示" : "隐藏"))
+        .help(isOn ? "不再显示 \(kind.displayName) 的任务" : "显示 \(kind.displayName) 的任务")
+    }
+}
+
+/// A miniature of the collapsed wings, so an animation can be judged before the
+/// notch shows it: the same views, at the same scale relationship, on black.
+private struct AgentAnimationPreview: View {
+    let style: AgentAnimationStyle
+    let isAnimating: Bool
+
+    /// The previewed turn is DeepSeek's, the tool this project runs on.
+    private let kind = AgentKind.dsh
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ZStack {
+                Circle()
+                    .fill(kind.brandColor.opacity(0.16))
+                    .frame(width: 22, height: 22)
+                AgentMark(kind: kind, size: 13)
+            }
+
+            animation
+        }
+        .frame(width: 84, height: 30)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.black)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.8)
+        )
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private var animation: some View {
+        switch style {
+        case .dots:
+            AgentThinkingDotsView(color: NSColor(kind.brandColor), isAnimating: isAnimating)
+                .frame(width: 30, height: 14)
+        case .comet:
+            AgentCometView(color: NSColor(kind.brandColor), isAnimating: isAnimating)
+                .frame(width: 18, height: 18)
+        case .wave:
+            WaveformView(
+                isPlaying: true,
+                color: kind.brandColor,
+                style: .bars,
+                barCount: 5,
+                animated: isAnimating
+            )
+            .frame(width: 28, height: 14)
+        case .glow:
+            AgentGlowView(color: NSColor(kind.brandColor), isAnimating: isAnimating)
+                .frame(width: 22, height: 22)
+        case .sonar:
+            AgentSonarView(color: NSColor(kind.brandColor), isAnimating: isAnimating)
+                .frame(width: 20, height: 20)
+        case .nebula:
+            AgentNebulaView(color: NSColor(kind.brandColor), isAnimating: isAnimating)
+                .frame(width: 24, height: 24)
+        case .rings:
+            AgentRingsView(color: NSColor(kind.brandColor), isAnimating: isAnimating)
+                .frame(width: 24, height: 24)
+        case .plasma:
+            AgentPlasmaView(color: NSColor(kind.brandColor), isAnimating: isAnimating)
+                .frame(width: 24, height: 24)
+        }
     }
 }

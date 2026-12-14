@@ -79,6 +79,16 @@ struct NotchRootView: View {
                     .transition(.opacity)
             }
 
+            if let agent = model.peekingAgent, !model.isExpanded {
+                agentPeekBar(agent, width: barWidth)
+                    .frame(width: max(0, barWidth - 24), height: 30)
+                    .position(
+                        x: proxy.size.width / 2,
+                        y: proxy.size.height - 19
+                    )
+                    .transition(.opacity)
+            }
+
             if model.isExpanded {
                 ExpandedPanelView(model: model)
                     .frame(
@@ -101,6 +111,7 @@ struct NotchRootView: View {
         // motion read as two things fighting rather than one reveal.
         .animation(contentAnimation, value: model.track == nil)
         .animation(contentAnimation, value: model.peekingTrack?.id)
+        .animation(contentAnimation, value: model.peekingAgent?.id)
     }
 
     /// One line announcing the track that just started, revealed when the neck
@@ -122,6 +133,30 @@ struct NotchRootView: View {
         .frame(maxWidth: width, alignment: .center)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("正在播放 \(track.title)，\(track.artist)")
+    }
+
+    /// The same tab, for an AI tool that just started a turn. The tool carries a
+    /// glyph and its accent colour; the project folder plays the artist's part,
+    /// so both announcements read as one gesture at two different subjects.
+    private func agentPeekBar(_ agent: AgentActivity, width: CGFloat) -> some View {
+        HStack(spacing: 7) {
+            AgentMark(kind: agent.kind, size: 12)
+
+            Text(agent.kind.displayName)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Theme.primaryText)
+                .lineLimit(1)
+
+            if !agent.title.isEmpty {
+                Text(agent.title)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Theme.tertiaryText)
+                    .lineLimit(1)
+            }
+        }
+        .frame(maxWidth: width, alignment: .center)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(agent.kind.displayName) 开始执行，\(agent.subtitle)")
     }
 
     /// The compact tab keeps a subtle shoulder so it never meets the screen edge

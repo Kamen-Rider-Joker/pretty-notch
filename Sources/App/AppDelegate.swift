@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var nowPlayingService: NowPlayingService!
     private var inputMethodMonitor: InputMethodMonitor!
     private var lyricsService: LyricsService!
+    private var agentMonitor: AgentActivityMonitor!
     private var notchController: NotchWindowController!
     private var menuBarController: MenuBarController!
     private var settingsWindowController: SettingsWindowController?
@@ -28,6 +29,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// decision is made on the text the user actually sees.
     private var lastAnnouncedTrackKey: String?
     private var pendingPeek: DispatchWorkItem?
+    /// At most one AI announcement every few seconds: a burst of tool calls can
+    /// start several turns at once, and the tab is a nudge, not a log.
+    private var lastAgentAnnouncement = Date.distantPast
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         #if DEBUG
@@ -56,6 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         nowPlayingService = NowPlayingService()
         inputMethodMonitor = InputMethodMonitor()
         lyricsService = LyricsService()
+        agentMonitor = AgentActivityMonitor()
 
         configureActions()
 
@@ -84,6 +89,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         inputMethodMonitor.onChange = { [weak self] method in
             self?.model.updateInputMethod(method)
         }
+        agentMonitor.onTasksChanged = { [weak self] activities in
+            self?.model.updateAgentActivities(activities)
+        }
+        agentMonitor.onTaskStarted = { [weak self] activity in
+            self?.announceAgentStart(activity)
+        }
         menuBarSpaceMonitor.onCrowdingChanged = { [weak self] isCrowded in
             self?.model.updateMenuBarCrowding(isCrowded)
         }
@@ -95,6 +106,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .dropFirst()
             .sink { [weak self] rate in
                 self?.systemMonitor.setInterval(rate.seconds)
+            }
+            .store(in: &cancellables)
+
+        model.$showAgentActivity
+            .combineLatest(model.$enabledAgentKinds)
+            .dropFirst()
+            .sink { [weak self] isEnabled, kinds in
+                self?.agentMonitor.setEnabled(isEnabled && !kinds.isEmpty)
             }
             .store(in: &cancellables)
 
@@ -127,6 +146,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         inputMethodMonitor.start()
         menuBarSpaceMonitor.setEnabled(model.hideWhenMenuBarCrowded)
         menuBarSpaceMonitor.start()
+        #if DEBUG
+        let wantsAgentFixture = DebugSupport.wantsAgentDemo || DebugSupport.wantsAgentDemoMulti
+        agentMonitor.setEnabled(model.shouldMonitorAgents && !wantsAgentFixture)
+        #else
+        agentMonitor.setEnabled(model.shouldMonitorAgents)
+        #endif
 
         // The crowding check reads the menu bar through Accessibility, and macOS
         // never grants that inline and forgets a denial, so asking on every launch
@@ -260,6 +285,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.notchController.debugShowPeek(track)
             }
         }
+        if DebugSupport.wantsAgentDemoMulti {
+            model.updateAgentActivities(DebugSupport.makeDemoAgents())
+        } else if DebugSupport.wantsAgentDemo {
+            model.updateAgentActivities([DebugSupport.makeDemoAgent()])
+        }
+        if CommandLine.arguments.contains("--agent-finish") {
+            // Ends the demo turn late enough that the snapshot catches the check.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.8) { [weak self] in
+                self?.model.updateAgentActivities([])
+            }
+        }
+        if DebugSupport.wantsAgentPeek {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                guard let self else { return }
+                self.notchController.debugShowAgentPeek(DebugSupport.makeDemoAgent())
+            }
+        }
 
         let notchSnapshotPath = DebugSupport.snapshotPath
         let settingsSnapshotPath = DebugSupport.settingsSnapshotPath
@@ -297,6 +339,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBarSpaceMonitor?.stop()
         lyricsService?.cancel()
         nowPlayingService?.stop()
+        agentMonitor?.setEnabled(false)
         notchController?.stop()
         cancellables.removeAll()
     }
@@ -425,6 +468,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         model.updateLyrics(nil)
         lyricsService.load(for: track)
+    }
+
+    /// Unfurls the neck once when an AI tool picks up a new turn, the same
+    /// gesture that announces a new song. Hover, an open panel, a crowded menu
+    /// bar or a recent announcement all win over it, so it never competes.
+    private func announceAgentStart(_ activity: AgentActivity) {
+        guard model.showAgentActivity, model.enabledAgentKinds.contains(activity.kind) else {
+            return
+        }
+        guard Date().timeIntervalSince(lastAgentAnnouncement) > 12 else { return }
+        lastAgentAnnouncement = Date()
+        #if DEBUG
+        if CommandLine.arguments.contains("--log-agents") {
+            print("AGENT_ANNOUNCE kind=\(activity.kind.rawValue) title=\(activity.title)")
+        }
+        #endif
+        Diagnostics.record(
+            "agent",
+            "start " + activity.kind.rawValue + " title=" + activity.title
+        )
+        notchController.peek(agent: activity)
     }
 
     private func openAccessibilitySettings() {

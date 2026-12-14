@@ -34,6 +34,22 @@ enum DebugSupport {
         CommandLine.arguments.contains("--demo-track")
     }
 
+    /// Feeds the collapsed wing a running turn, so the AI badge can be judged
+    /// without waiting for a real tool to start.
+    static var wantsAgentDemo: Bool {
+        CommandLine.arguments.contains("--agent-demo")
+    }
+
+    /// Holds the AI announcement tab open for a snapshot.
+    static var wantsAgentPeek: Bool {
+        CommandLine.arguments.contains("--peek-agent")
+    }
+
+    /// Three turns at once, so the right wing's rotation can be watched.
+    static var wantsAgentDemoMulti: Bool {
+        CommandLine.arguments.contains("--agent-demo-multi")
+    }
+
     static var wantsNoNowPlaying: Bool {
         CommandLine.arguments.contains("--no-now-playing")
     }
@@ -131,6 +147,55 @@ enum DebugSupport {
             sourceBundleID: "com.apple.Music",
             sourceName: "Music"
         )
+    }
+
+    /// A turn that started four seconds ago, used by both AI snapshot flags.
+    static func makeDemoAgent() -> AgentActivity {
+        AgentActivity(
+            id: "demo:dsh",
+            kind: agentDemoKind,
+            title: "pretty-notch",
+            startedAt: Date().addingTimeInterval(-4),
+            updatedAt: Date()
+        )
+    }
+
+    /// `--agent-kind claude` (or `chatgpt`) previews another brand mark.
+    private static var agentDemoKind: AgentKind {
+        let arguments = CommandLine.arguments
+        guard let index = arguments.firstIndex(of: "--agent-kind"),
+            arguments.indices.contains(index + 1)
+        else { return .dsh }
+        return AgentKind(raw: arguments[index + 1])
+    }
+
+    /// One turn per tool, oldest first, so the right wing cycles through all
+    /// three marks and names.
+    static func makeDemoAgents() -> [AgentActivity] {
+        let now = Date()
+        return [
+            AgentActivity(
+                id: "demo:dsh",
+                kind: .dsh,
+                title: "pretty-notch",
+                startedAt: now.addingTimeInterval(-30),
+                updatedAt: now
+            ),
+            AgentActivity(
+                id: "demo:chatgpt",
+                kind: .chatgpt,
+                title: "ad-ssp",
+                startedAt: now.addingTimeInterval(-20),
+                updatedAt: now
+            ),
+            AgentActivity(
+                id: "demo:claude",
+                kind: .claude,
+                title: "api",
+                startedAt: now.addingTimeInterval(-10),
+                updatedAt: now
+            ),
+        ]
     }
 
     private static func makeDemoArtwork() -> NSImage {

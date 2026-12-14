@@ -121,6 +121,34 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Announces local AI turns and keeps their badge in the collapsed wing.
+    /// Off means the monitor stops watching entirely, not just the announcement.
+    @Published var showAgentActivity: Bool {
+        didSet {
+            guard oldValue != showAgentActivity else { return }
+            defaults.set(showAgentActivity, forKey: Keys.showAgentActivity)
+        }
+    }
+
+    /// How the right wing draws a running turn. The settings preview and the
+    /// notch read the same value, so what is picked there is what shows up.
+    @Published var agentAnimationStyle: AgentAnimationStyle {
+        didSet {
+            guard oldValue != agentAnimationStyle else { return }
+            defaults.set(agentAnimationStyle.rawValue, forKey: Keys.agentAnimationStyle)
+        }
+    }
+
+    /// The tools allowed to take over the wings. Switching one off drops its
+    /// running turns immediately; switching all of them off stops the monitor.
+    @Published var enabledAgentKinds: Set<AgentKind> {
+        didSet {
+            guard oldValue != enabledAgentKinds else { return }
+            defaults.set(enabledAgentKinds.map(\.rawValue).sorted(), forKey: Keys.enabledAgentKinds)
+            applyAgentFilter(announceCompletion: false)
+        }
+    }
+
     @Published var waveformStyle: WaveformStyle {
         didSet {
             guard oldValue != waveformStyle else { return }
@@ -155,6 +183,13 @@ final class AppModel: ObservableObject {
     @Published private(set) var track: NowPlayingTrack?
     @Published private(set) var inputMethod: InputMethod?
     @Published private(set) var lyrics: SyncedLyrics?
+    @Published private(set) var agentActivities: [AgentActivity] = []
+    /// Which running turn the right wing is showing. Only advances while more
+    /// than one tool is busy, so a single turn never flickers between labels.
+    @Published private(set) var agentCycleIndex = 0
+    /// The tool that just finished. Kept for a moment so the wing can show a
+    /// check instead of snapping straight back to the numbers.
+    @Published private(set) var completedAgent: AgentActivity?
     @Published private(set) var musicAvailable = true
     @Published private(set) var musicPermissionDenied = false
     @Published private(set) var accessibilityGranted = AXIsProcessTrusted()
@@ -164,6 +199,8 @@ final class AppModel: ObservableObject {
     @Published var isExpanded = false
     /// The track shown in the transient "new song" tab under the notch.
     @Published private(set) var peekingTrack: NowPlayingTrack?
+    /// The turn shown in the transient tab when an AI tool starts working.
+    @Published private(set) var peekingAgent: AgentActivity?
     @Published var layout: NotchLayout
 
     // MARK: - Dependencies
@@ -187,6 +224,11 @@ final class AppModel: ObservableObject {
 
     private let defaults = UserDefaults.standard
     private var accessibilityObserver: NSObjectProtocol?
+    private var agentCycleTask: Task<Void, Never>?
+    private var completionTask: Task<Void, Never>?
+    private var lastActiveAgent: AgentActivity?
+    /// Every turn the monitor reports, before the tool filter is applied.
+    private var rawAgentActivities: [AgentActivity] = []
 
     private enum Keys {
         static let menuBarIcon = "menuBarIcon"
@@ -196,6 +238,9 @@ final class AppModel: ObservableObject {
         static let refreshRate = "refreshRate"
         static let hideWhenMenuBarCrowded = "hideWhenMenuBarCrowded"
         static let showLyrics = "showLyrics"
+        static let showAgentActivity = "showAgentActivity"
+        static let agentAnimationStyle = "agentAnimationStyle"
+        static let enabledAgentKinds = "enabledAgentKinds"
         static let waveformStyle = "waveformStyle"
         static let metricChartStyle = "metricChartStyle"
         static let diagnosticsLogging = "diagnosticsLogging"
@@ -213,6 +258,16 @@ final class AppModel: ObservableObject {
         refreshRate = RefreshRate(rawValue: defaults.integer(forKey: Keys.refreshRate)) ?? .balanced
         hideWhenMenuBarCrowded = defaults.object(forKey: Keys.hideWhenMenuBarCrowded) as? Bool ?? true
         showLyrics = defaults.object(forKey: Keys.showLyrics) as? Bool ?? true
+        showAgentActivity = defaults.object(forKey: Keys.showAgentActivity) as? Bool ?? true
+        agentAnimationStyle =
+            AgentAnimationStyle(rawValue: defaults.string(forKey: Keys.agentAnimationStyle) ?? "")
+            ?? .plasma
+        let savedKinds = defaults.stringArray(forKey: Keys.enabledAgentKinds)
+        enabledAgentKinds = Set(
+            (savedKinds ?? AgentKind.monitored.map(\.rawValue))
+                .compactMap(AgentKind.init(rawValue:))
+                .filter(AgentKind.monitored.contains)
+        )
         waveformStyle = WaveformStyle(rawValue: defaults.string(forKey: Keys.waveformStyle) ?? "") ?? .bars
         metricChartStyle =
             MetricChartStyle(rawValue: defaults.string(forKey: Keys.metricChartStyle) ?? "") ?? .line
@@ -238,6 +293,8 @@ final class AppModel: ObservableObject {
         if let accessibilityObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(accessibilityObserver)
         }
+        agentCycleTask?.cancel()
+        completionTask?.cancel()
     }
 
     // MARK: - Updates
@@ -255,11 +312,105 @@ final class AppModel: ObservableObject {
 
     /// Shows the transient "new song" tab under the notch.
     func beginPeek(_ track: NowPlayingTrack) {
+        peekingAgent = nil
         peekingTrack = track
     }
 
     func endPeek() {
         peekingTrack = nil
+        peekingAgent = nil
+    }
+
+    func beginAgentPeek(_ agent: AgentActivity) {
+        peekingTrack = nil
+        peekingAgent = agent
+    }
+
+    func updateAgentActivities(_ activities: [AgentActivity]) {
+        rawAgentActivities = activities
+        applyAgentFilter(announceCompletion: true)
+    }
+
+    /// Hides turns from tools the user switched off. `announceCompletion` is false
+    /// when the filter itself changed: turning a tool off is not a finished task,
+    /// so it must not leave a check blinking in the wing.
+    private func applyAgentFilter(announceCompletion: Bool) {
+        let visible = rawAgentActivities.filter { enabledAgentKinds.contains($0.kind) }
+        if !agentActivities.isEmpty, let current = displayedAgent {
+            lastActiveAgent = current
+        }
+        let wasRunning = !agentActivities.isEmpty
+        agentActivities = visible
+
+        if visible.isEmpty {
+            if wasRunning, announceCompletion, showAgentActivity, !enabledAgentKinds.isEmpty,
+                let finished = lastActiveAgent
+            {
+                showCompletion(finished)
+            }
+        } else {
+            completionTask?.cancel()
+            completionTask = nil
+            completedAgent = nil
+            lastActiveAgent = visible.first
+        }
+
+        // The check for the previous task may belong to a tool that was just
+        // switched off; drop it instead of showing it for another 2.6 s.
+        if let completed = completedAgent, !enabledAgentKinds.contains(completed.kind) {
+            completionTask?.cancel()
+            completionTask = nil
+            completedAgent = nil
+        }
+        restartAgentCycle()
+    }
+
+    func toggleAgentKind(_ kind: AgentKind) {
+        if enabledAgentKinds.contains(kind) {
+            enabledAgentKinds.remove(kind)
+        } else {
+            enabledAgentKinds.insert(kind)
+        }
+    }
+
+    /// Holds the finished tool for 2.6 s: long enough to read a check, short
+    /// enough that the strip never feels stuck on an old task.
+    private func showCompletion(_ agent: AgentActivity) {
+        completionTask?.cancel()
+        completedAgent = agent
+        completionTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 2_600_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.completedAgent = nil
+        }
+    }
+
+    /// The turn the right wing speaks for. With several tools running it cycles
+    /// every few seconds, which is enough to show that more than one is working
+    /// without turning the strip into a log.
+    var displayedAgent: AgentActivity? {
+        guard !agentActivities.isEmpty else { return nil }
+        return agentActivities[agentCycleIndex % agentActivities.count]
+    }
+
+    private func restartAgentCycle() {
+        agentCycleTask?.cancel()
+        agentCycleTask = nil
+        agentCycleIndex = 0
+        guard agentActivities.count > 1 else { return }
+
+        agentCycleTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 3_500_000_000)
+                guard let self, !Task.isCancelled, self.agentActivities.count > 1 else { return }
+                self.agentCycleIndex = (self.agentCycleIndex + 1) % self.agentActivities.count
+                #if DEBUG
+                if CommandLine.arguments.contains("--log-agents") {
+                    print("AGENT_CYCLE \(self.agentCycleIndex)/\(self.agentActivities.count)")
+                }
+                #endif
+            }
+        }
     }
 
     func updateInputMethod(_ method: InputMethod?) {
@@ -309,5 +460,21 @@ final class AppModel: ObservableObject {
 
     var refreshSummary: String {
         "每 \(refreshRate.rawValue) 秒刷新"
+    }
+
+    /// The turn the collapsed wing speaks for: the oldest running one, so the
+    /// badge does not flicker between tools when two of them are busy.
+    var primaryAgent: AgentActivity? {
+        agentActivities.min { $0.startedAt < $1.startedAt }
+    }
+
+    var isAgentWorking: Bool {
+        showAgentActivity && !agentActivities.isEmpty
+    }
+
+    /// Whether the wings can show anything at all. Used to keep the file watcher
+    /// stopped instead of scanning for a tool the user has hidden.
+    var shouldMonitorAgents: Bool {
+        showAgentActivity && !enabledAgentKinds.isEmpty
     }
 }
