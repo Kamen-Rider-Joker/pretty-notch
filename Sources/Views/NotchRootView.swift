@@ -147,15 +147,13 @@ struct NotchRootView: View {
                 .foregroundStyle(Theme.primaryText)
                 .lineLimit(1)
 
-            if !agent.title.isEmpty {
-                // "DeepSeek Harness · pretty-notch": without the separator the
-                // folder sits against the tool name and reads as a second product
-                // name instead of the place the turn is running.
-                Text("·  \(agent.title)")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(Theme.tertiaryText)
-                    .lineLimit(1)
-            }
+            // The tab borrows the track tab's two-part rhythm, but the second
+            // part is the event, not the folder: the project path read as a second
+            // product name and said nothing you did not already know.
+            Text("开启新任务")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(Theme.tertiaryText)
+                .lineLimit(1)
         }
         .frame(maxWidth: width, alignment: .center)
         .accessibilityElement(children: .ignore)

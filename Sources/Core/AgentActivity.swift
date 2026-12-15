@@ -109,8 +109,8 @@ struct AgentActivity: Identifiable, Equatable, Sendable {
         self.updatedAt = updatedAt
     }
 
-    /// What the announcement tab says under the tool name: the project folder,
-    /// mirroring how the track tab pairs a title with its artist.
+    /// The project folder, used where a wider label has room for it: the
+    /// announcement tab itself says "开启新任务" instead.
     var subtitle: String {
         title.isEmpty ? "开始执行" : title
     }
