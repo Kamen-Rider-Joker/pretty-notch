@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// A tiny radar scope: faint concentric rings, a sweep of light, and a few
+/// A tiny radar scope: concentric rings, a sweep of light, and a few
 /// echoes that light up as the beam passes over them.
 ///
 /// The scope is static; only the beam rotates, and the echoes are keyframed to
@@ -38,7 +38,6 @@ final class AgentRadarNSView: NSView {
     private let sweep = CALayer()
     private let wedge = CAShapeLayer()
     private let edge = CAShapeLayer()
-    private let spark = CAShapeLayer()
     private let centreDot = CAShapeLayer()
     private let echoLayers: [CAShapeLayer] = (0..<4).map { _ in CAShapeLayer() }
     private var echoes: [Echo] = AgentRadarNSView.makeEchoes()
@@ -54,11 +53,11 @@ final class AgentRadarNSView: NSView {
         layer?.addSublayer(clip)
 
         rings.fillColor = NSColor.clear.cgColor
-        rings.lineWidth = 0.7
+        rings.lineWidth = 0.9
         clip.addSublayer(rings)
 
         crosshair.fillColor = NSColor.clear.cgColor
-        crosshair.lineWidth = 0.6
+        crosshair.lineWidth = 0.7
         clip.addSublayer(crosshair)
 
         sweep.masksToBounds = false
@@ -70,17 +69,11 @@ final class AgentRadarNSView: NSView {
 
         edge.fillColor = NSColor.clear.cgColor
         edge.lineWidth = 0.9
-        edge.lineCap = .round
+        edge.lineCap = .butt
         edge.shadowOffset = .zero
         edge.shadowOpacity = 0.9
-        edge.shadowRadius = 2.0
+        edge.shadowRadius = 1.8
         sweep.addSublayer(edge)
-
-        spark.fillColor = NSColor.white.cgColor
-        spark.shadowOffset = .zero
-        spark.shadowOpacity = 1.0
-        spark.shadowRadius = 2.0
-        sweep.addSublayer(spark)
 
         centreDot.fillColor = NSColor.white.cgColor
         centreDot.shadowOffset = .zero
@@ -109,13 +102,11 @@ final class AgentRadarNSView: NSView {
             let pale = color.blended(withFraction: 0.5, of: .white) ?? color
             CATransaction.begin()
             CATransaction.setAnimationDuration(0.3)
-            rings.strokeColor = color.withAlphaComponent(0.16).cgColor
-            crosshair.strokeColor = color.withAlphaComponent(0.10).cgColor
+            rings.strokeColor = color.withAlphaComponent(0.42).cgColor
+            crosshair.strokeColor = color.withAlphaComponent(0.16).cgColor
             wedge.fillColor = color.withAlphaComponent(0.18).cgColor
             edge.strokeColor = pale.withAlphaComponent(0.85).cgColor
             edge.shadowColor = pale.cgColor
-            spark.fillColor = pale.withAlphaComponent(0.95).cgColor
-            spark.shadowColor = pale.cgColor
             centreDot.fillColor = pale.withAlphaComponent(0.9).cgColor
             centreDot.shadowColor = pale.cgColor
             for echo in echoLayers {
@@ -154,13 +145,6 @@ final class AgentRadarNSView: NSView {
         wedge.path = makeWedge()
         edge.frame = sweep.bounds
         edge.path = makeEdge()
-        spark.frame = CGRect(x: 0, y: 0, width: 1.8, height: 1.8)
-        spark.path = CGPath(ellipseIn: spark.bounds, transform: nil)
-        let sparkAngle = CGFloat(Self.beam / 2)
-        spark.position = CGPoint(
-            x: Self.centre.x + cos(sparkAngle) * Self.radius,
-            y: Self.centre.y + sin(sparkAngle) * Self.radius
-        )
         centreDot.frame = CGRect(x: 0, y: 0, width: 1.3, height: 1.3)
         centreDot.path = CGPath(ellipseIn: centreDot.bounds, transform: nil)
         centreDot.position = Self.centre

@@ -29,7 +29,7 @@ enum AgentAnimationStyle: String, CaseIterable, Identifiable {
         case .beat:
             return "随机的心电轨迹：节拍有快有慢，波峰有高有低，看久了也找不到循环。"
         case .radar:
-            return "一圈低亮的刻度，一道光弧扫过，几点回波依次亮起。"
+            return "一圈刻度与十字线，一道光弧扫过，几点回波依次亮起。"
         case .matrix:
             return "十列四行的像素格：一道亮带斜着扫过，偶尔有格子自己闪一下。"
         }
