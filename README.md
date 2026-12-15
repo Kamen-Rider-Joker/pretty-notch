@@ -113,7 +113,7 @@ QQ 音乐由内置适配器读取，即使主窗口关闭也能显示当前歌�
 三个工具都零配置，读的都是它们本来就会写在本机的东西：
 
 - **DeepSeek Harness**：`~/.dsh/storages/session_projcache/sessions/<会话>.json` 里的 `turnOpen` 就是它自己的轮次状态，开始与结束都精确，不需要装插件（旁边的 `session.v4.jsonl.zstd` 是压缩日志，不读）。
-- **ChatGPT / Codex（含桌面版）**：`~/.codex/sessions/**.jsonl` 里的 `task_started` / `task_complete`。
+- **ChatGPT / Codex（含桌面版）**：`~/.codex/sessions/**.jsonl` 里的 `task_started` / `task_complete`。桌面版的写入不会触发文件事件（同样的内容由命令行版写入就会），所以除了监听事件，还会每 2 秒按大小检查一遍最近写过的轨迹；一个任务开始时最多晚两秒出现，不会整轮都看不见。
 - **Claude Code**：`~/.claude/projects/**.jsonl` 里的用户消息与 `turn_duration`。
 
 只监听勾选工具的目录，在本机解析会话记录，使用记录类型、时间和会话目录判断任务状态。消息内容不会显示或上传，也不需要辅助功能或屏幕录制权限。关闭总开关或取消勾选全部工具后停止监听。

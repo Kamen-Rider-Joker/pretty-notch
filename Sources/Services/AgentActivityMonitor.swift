@@ -11,7 +11,9 @@ import Foundation
 ///   follows the same flag the app uses and never has to guess an idle timeout.
 ///   (The session log next to it is zstd-compressed and is deliberately not read.)
 /// - **Codex**, including the desktop app that backs ChatGPT, logs
-///   `task_started` / `task_complete` in `~/.codex/sessions/**.jsonl`.
+///   `task_started` / `task_complete` in `~/.codex/sessions/**.jsonl`. The
+///   desktop build appends to those files without waking a file-event watcher,
+///   so they are also polled by size; see `scanTouchedCodexFiles`.
 /// - **Claude Code** logs an external user message at the start and a
 ///   `system` / `turn_duration` record at the end of every turn.
 ///
@@ -26,8 +28,11 @@ final class AgentActivityMonitor {
     private var selection: Set<AgentKind> = []
     private var generation = 0
 
-    init(home: URL = FileManager.default.homeDirectoryForCurrentUser) {
-        watcher = AgentFileWatcher(home: home)
+    init(
+        home: URL = FileManager.default.homeDirectoryForCurrentUser,
+        watchFiles: Bool = true
+    ) {
+        watcher = AgentFileWatcher(home: home, watchFiles: watchFiles)
     }
 
     func monitor(_ kinds: Set<AgentKind>) {
@@ -53,10 +58,22 @@ final class AgentActivityMonitor {
 /// All mutable scan state, including stream teardown, belongs to this queue.
 private final class AgentFileWatcher {
     private let queue = DispatchQueue(label: "com.prettynotch.agents", qos: .utility)
+    /// How often the Codex transcripts are checked for growth. The desktop build
+    /// does not surface those writes as file events, so this is the only path
+    /// that notices a turn starting while the app is already running.
+    private static let codexPollInterval: TimeInterval = 2
+    /// The walk that finds the transcripts costs a few milliseconds, while one
+    /// round of `stat` calls costs microseconds, so the list is refreshed far
+    /// less often than it is used.
+    private static let codexCandidateRefresh: TimeInterval = 30
     private var report: (@MainActor ([AgentActivity], [AgentActivity]) -> Void)?
     private let fileManager = FileManager.default
+    private let watchesFiles: Bool
     private var stream: FSEventStreamRef?
     private var watchdog: DispatchSourceTimer?
+    private var codexPoller: DispatchSourceTimer?
+    private var codexCandidates: [URL] = []
+    private var codexCandidatesAt = Date.distantPast
     private var pendingScan: DispatchWorkItem?
     private var pendingPaths: Set<String> = []
     private var pendingFullScan = false
@@ -85,7 +102,8 @@ private final class AgentFileWatcher {
     private let codexRoot: URL
     private let claudeRoot: URL
 
-    init(home: URL) {
+    init(home: URL, watchFiles: Bool = true) {
+        self.watchesFiles = watchFiles
         dshCacheRoot = home.appendingPathComponent(".dsh/storages/session_projcache/sessions", isDirectory: true)
         codexRoot = home.appendingPathComponent(".codex/sessions", isDirectory: true)
         claudeRoot = home.appendingPathComponent(".claude/projects", isDirectory: true)
@@ -112,6 +130,16 @@ private final class AgentFileWatcher {
             timer.setEventHandler { [weak self] in self?.checkSources() }
             timer.resume()
             watchdog = timer
+
+            let poller = DispatchSource.makeTimerSource(queue: queue)
+            poller.schedule(
+                deadline: .now() + Self.codexPollInterval,
+                repeating: Self.codexPollInterval,
+                leeway: .milliseconds(250)
+            )
+            poller.setEventHandler { [weak self] in self?.scanTouchedCodexFiles() }
+            poller.resume()
+            codexPoller = poller
             scan(reason: "initial", paths: [], full: true)
         }
     }
@@ -149,6 +177,10 @@ private final class AgentFileWatcher {
         pendingFullScan = false
         watchdog?.cancel()
         watchdog = nil
+        codexPoller?.cancel()
+        codexPoller = nil
+        codexCandidates.removeAll()
+        codexCandidatesAt = .distantPast
         stopWatching()
         roots.removeAll()
         report = nil
@@ -162,6 +194,7 @@ private final class AgentFileWatcher {
     // MARK: - File events
 
     private func startWatching() {
+        guard watchesFiles else { return }
         let paths = availablePaths
         guard !paths.isEmpty else { return }
 
@@ -240,6 +273,39 @@ private final class AgentFileWatcher {
     }
 
     // MARK: - Scan
+
+    /// Reads the Codex transcripts that grew since the last pass.
+    ///
+    /// ChatGPT's desktop build writes its rollout through a path that the file
+    /// event stream never reports — the CLI writes the same records and is
+    /// reported, and `stat` sees the desktop's growth — so a turn started while
+    /// the app was already running stayed invisible until the next launch. A
+    /// couple of seconds of latency is the difference between the same nudge the
+    /// other tools get and no nudge at all, and the pass itself is a few dozen
+    /// `stat` calls on a utility queue.
+    private func scanTouchedCodexFiles() {
+        guard roots.contains(codexRoot) else { return }
+
+        if Date().timeIntervalSince(codexCandidatesAt) > Self.codexCandidateRefresh {
+            codexCandidates = recentFiles(in: codexRoot, suffix: "jsonl")
+            codexCandidatesAt = Date()
+        }
+
+        var changed: [String] = []
+        for url in codexCandidates {
+            guard let size = byteSize(of: url), size > 0 else { continue }
+            // A transcript only needs a pass when it grew past the bytes already
+            // parsed; an unchanged one costs a single attribute read.
+            if cursors[url.path] != size { changed.append(url.path) }
+        }
+        guard !changed.isEmpty else { return }
+        scheduleScan(paths: changed)
+    }
+
+    private func byteSize(of url: URL) -> UInt64? {
+        guard let attributes = try? fileManager.attributesOfItem(atPath: url.path) else { return nil }
+        return (attributes[.size] as? NSNumber)?.uint64Value
+    }
 
     private func scan(reason: String, paths: [String], full: Bool) {
         guard let report else { return }

@@ -155,4 +155,41 @@ final class AgentMonitorTests: XCTestCase {
         monitor.monitor([])
         await fulfillment(of: [stopped], timeout: 4)
     }
+
+    /// ChatGPT's desktop build appends to its rollout without waking a file
+    /// event watcher, so the monitor has to notice the growth itself: this is
+    /// the turn that used to stay invisible until the next launch.
+    @MainActor
+    func testTurnStartedWithoutFileEventsIsAnnounced() async throws {
+        let temp = FileManager.default.temporaryDirectory
+        let path = try XCTUnwrap(try temp.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath)
+        let home = URL(fileURLWithPath: path).appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let codex = home.appendingPathComponent(".codex/sessions")
+        try FileManager.default.createDirectory(at: codex, withIntermediateDirectories: true)
+
+        let meta = #"{"type":"session_meta","payload":{"session_id":"s1","cwd":"/tmp/project"}}"# + "\n"
+        let start = #"{"type":"event_msg","payload":{"type":"task_started"}}"# + "\n"
+        let complete = #"{"type":"event_msg","payload":{"type":"task_complete"}}"# + "\n"
+        let file = codex.appendingPathComponent("rollout.jsonl")
+        try Data((meta + start + complete).utf8).write(to: file)
+
+        let monitor = AgentActivityMonitor(home: home, watchFiles: false)
+        let scanned = expectation(description: "launch scan sees a finished turn")
+        monitor.onTasksChanged = { tasks in
+            if tasks.isEmpty { scanned.fulfill() }
+        }
+        monitor.monitor([.chatgpt])
+        await fulfillment(of: [scanned], timeout: 4)
+
+        let running = expectation(description: "growth is noticed")
+        monitor.onTasksChanged = { tasks in
+            if tasks.map(\.id) == ["chatgpt:s1"] { running.fulfill() }
+        }
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(start.utf8))
+        try handle.close()
+        await fulfillment(of: [running], timeout: 8)
+    }
 }
