@@ -58,22 +58,25 @@ struct NeckStatusBar: View {
         .accessibilityElement(children: .contain)
     }
 
-    // MARK: - Swap
+    // MARK: - Reel
 
-    /// How the right wing changes when the badge switches to another running tool.
+    /// How the wings move when the badge switches between two running tools.
     ///
-    /// A quick cross-fade, not a full-height scroll: the bar is only 38 pt tall, so
-    /// a scroll kept two rows of numbers on screen at once and read as a glitch
-    /// rather than as a reel. The left wing cuts over instead — two logos
-    /// dissolving through each other look like a smudge.
-    private enum AgentSwap {
-        /// Ease-in-out rather than a spring: the reading should land without a
-        /// bounce.
-        static let animation = Animation.easeInOut(duration: 0.18)
+    /// The outgoing pair leaves through the top edge while the next one rises
+    /// from the island's bottom edge; both wings ride the same animation so the
+    /// two halves never peel apart. The window clips both ends, which is why the
+    /// transition only has to move the content its own height.
+    private enum AgentReel {
+        /// Ease-in-out rather than a spring: a reel should pick up gently and
+        /// land without a bounce, and the two wings must share one timing.
+        static let animation = Animation.easeInOut(duration: 0.6)
 
-        /// Opacity plus a slight scale-down, so a number swap reads as a breath
-        /// rather than as a flicker.
-        static let transition = AnyTransition.opacity.combined(with: .scale(scale: 0.92))
+        /// No cross-fade: the two wings travel as one strip, so the outgoing pair
+        /// is clipped by the top edge exactly as the next pair clears the bottom.
+        static let transition = AnyTransition.asymmetric(
+            insertion: .move(edge: .bottom),
+            removal: .move(edge: .top)
+        )
     }
 
     // MARK: - Wings
@@ -98,6 +101,7 @@ struct NeckStatusBar: View {
 
     private var agentWing: AgentWing? {
         guard model.showAgentActivity, !model.isExpanded else { return nil }
+        guard !model.showsTrackInCycle else { return nil }
         if let agent = model.displayedAgent { return .running(agent) }
         if let agent = model.completedAgent { return .completed(agent) }
         return nil
@@ -106,35 +110,28 @@ struct NeckStatusBar: View {
     @ViewBuilder
     private var leftWing: some View {
         if let wing = agentWing {
-            // The mark cuts over at once: cross-fading two logos left both glyphs
-            // on the disc at the same time, which read as a smudge. The light
-            // behind it morphs to the next tool's colour instead, and only the
-            // reading on the right fades — every value there has the same shape.
-            // The pulse already carries the motion; the disc only breathes for
-            // the cues that have no rhythm of their own.
-            AgentBadge(
-                kind: wing.kind,
-                diameter: 30,
-                markSize: 18,
-                isAnimating: !model.reduceMotion && model.agentAnimationStyle != .beat
-            )
-            .frame(height: barHeight)
-        } else if let track = model.track, showsArtwork {
-            if let artwork = track.artwork {
-                SpinningArtworkView(
-                    image: artwork,
-                    size: 24,
-                    isPlaying: track.isPlaying && !model.reduceMotion
+            // Only a different tool changes what the wings show: two sessions of
+            // the same tool look identical, so reeling between them would read as
+            // a stutter for no new information.
+            ZStack {
+                AgentBadge(
+                    kind: wing.kind,
+                    diameter: 30,
+                    markSize: 18,
+                    isAnimating: !model.reduceMotion && model.agentAnimationStyle != .beat
                 )
-                .frame(width: 24, height: 24)
-            } else {
-                ArtworkView(
-                    image: nil,
-                    tint: Color(artworkTint: track.tint),
-                    size: 24,
-                    circular: true
-                )
+                .frame(height: barHeight)
+                .id(wing.kind.rawValue)
+                .transition(AgentReel.transition)
             }
+            .animation(model.reduceMotion ? nil : AgentReel.animation, value: wing.kind.rawValue)
+        } else if let track = model.track, showsArtwork {
+            ArtworkView(
+                image: track.artwork,
+                tint: Color(artworkTint: track.tint),
+                size: 24,
+                circular: true
+            )
         } else {
             cpuGpuPair
         }
@@ -176,18 +173,20 @@ struct NeckStatusBar: View {
         ZStack {
             switch wing {
             case .running(let agent):
-                // The container keeps its identity so the swap is animated; the
-                // cue inside carries the id that triggers it.
+                // The container keeps its identity so the reel is animated; the
+                // cue inside carries the id that triggers it. Its box is the bar's
+                // height so both wings travel the same distance.
                 ZStack {
                     AgentCue(
                         style: model.agentAnimationStyle,
                         activity: agent,
                         isAnimating: !model.reduceMotion
                     )
+                    .frame(height: barHeight)
                     .id(agent.kind.rawValue)
-                    .transition(AgentSwap.transition)
+                    .transition(AgentReel.transition)
                 }
-                .animation(AgentSwap.animation, value: agent.kind.rawValue)
+                .animation(model.reduceMotion ? nil : AgentReel.animation, value: agent.kind.rawValue)
             case .completed(let agent):
                 Image(systemName: "checkmark")
                     .font(.system(size: 14, weight: .bold))

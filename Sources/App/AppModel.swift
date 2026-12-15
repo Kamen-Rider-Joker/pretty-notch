@@ -184,8 +184,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var inputMethod: InputMethod?
     @Published private(set) var lyrics: SyncedLyrics?
     @Published private(set) var agentActivities: [AgentActivity] = []
-    /// Which running turn the right wing is showing. Only advances while more
-    /// than one tool is busy, so a single turn never flickers between labels.
+    /// Which running turn, or the playing track, the wings are showing. Turns and
+    /// the track share one reel, so a single turn with no music never moves.
     @Published private(set) var agentCycleIndex = 0
     /// The tool that just finished. Kept for a moment so the wing can show a
     /// check instead of snapping straight back to the numbers.
@@ -307,7 +307,14 @@ final class AppModel: ObservableObject {
     }
 
     func updateNowPlaying(_ track: NowPlayingTrack?) {
+        let hadTrack = self.track != nil
         self.track = track
+        guard hadTrack != (track != nil) else { return }
+
+        restartAgentCycle()
+        // Taking the slot as soon as a track starts means pressing play gets an
+        // answer even with several tools running; the next tick hands over.
+        if track != nil { agentCycleIndex = agentActivities.count }
     }
 
     /// Shows the transient "new song" tab under the notch.
@@ -385,28 +392,39 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Slots on the wing reel: every running turn, plus the playing track.
+    private var cycleSlotCount: Int {
+        agentActivities.count + (track == nil ? 0 : 1)
+    }
+
+    /// True while the reel is on the track, so the wings show the cover and the
+    /// waveform instead of the current tool.
+    var showsTrackInCycle: Bool {
+        track != nil && !agentActivities.isEmpty && agentCycleIndex >= agentActivities.count
+    }
+
     /// The turn the right wing speaks for. With several tools running it cycles
-    /// every few seconds, which is enough to show that more than one is working
-    /// without turning the strip into a log.
+    /// every five seconds, which is enough to show that more than one is working
+    /// without turning the strip into a log. Nil while the track holds the reel.
     var displayedAgent: AgentActivity? {
-        guard !agentActivities.isEmpty else { return nil }
-        return agentActivities[agentCycleIndex % agentActivities.count]
+        guard agentCycleIndex < agentActivities.count else { return nil }
+        return agentActivities[agentCycleIndex]
     }
 
     private func restartAgentCycle() {
         agentCycleTask?.cancel()
         agentCycleTask = nil
         agentCycleIndex = 0
-        guard agentActivities.count > 1 else { return }
+        guard cycleSlotCount > 1 else { return }
 
         agentCycleTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 3_500_000_000)
-                guard let self, !Task.isCancelled, self.agentActivities.count > 1 else { return }
-                self.agentCycleIndex = (self.agentCycleIndex + 1) % self.agentActivities.count
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                guard let self, !Task.isCancelled, self.cycleSlotCount > 1 else { return }
+                self.agentCycleIndex = (self.agentCycleIndex + 1) % self.cycleSlotCount
                 #if DEBUG
                 if CommandLine.arguments.contains("--log-agents") {
-                    print("AGENT_CYCLE \(self.agentCycleIndex)/\(self.agentActivities.count)")
+                    print("AGENT_CYCLE \(self.agentCycleIndex)/\(self.cycleSlotCount)")
                 }
                 #endif
             }
