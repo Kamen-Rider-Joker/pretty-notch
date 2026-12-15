@@ -47,7 +47,7 @@ make run
 # Release 构建（有本地证书就用它签名，否则 ad-hoc；位于 build-release）
 make release
 
-# 生成可分发的 zip 与 dmg（dist/PrettyNotch-1.0.0-macOS.zip / .dmg）
+# 生成可分发的 zip 与 dmg（dist/PrettyNotch-1.0.1-macOS.zip / .dmg）
 make dist
 ```
 
