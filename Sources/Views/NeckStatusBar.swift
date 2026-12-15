@@ -118,7 +118,9 @@ struct NeckStatusBar: View {
                     kind: wing.kind,
                     diameter: 30,
                     markSize: 18,
-                    isAnimating: !model.reduceMotion && model.agentAnimationStyle != .beat
+                    // The heartbeat is the only cue, and the trace already
+                    // supplies the motion; keep the disc calm.
+                    isAnimating: false
                 )
                 .frame(height: barHeight)
                 .id(wing.kind.rawValue)
@@ -178,7 +180,6 @@ struct NeckStatusBar: View {
                 // height so both wings travel the same distance.
                 ZStack {
                     AgentCue(
-                        style: model.agentAnimationStyle,
                         activity: agent,
                         isAnimating: !model.reduceMotion
                     )

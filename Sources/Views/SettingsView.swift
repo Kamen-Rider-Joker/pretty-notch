@@ -195,25 +195,17 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
 
                     HStack(spacing: 12) {
-                        Picker("进行中提示", selection: $model.agentAnimationStyle) {
-                            ForEach(AgentAnimationStyle.allCases) { style in
-                                Text(style.title).tag(style)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
-                        .controlSize(.small)
-                        .fixedSize()
+                        Text("心跳")
+                            .font(.system(size: 12, weight: .medium))
 
                         Spacer(minLength: 4)
 
                         AgentAnimationPreview(
-                            style: model.agentAnimationStyle,
                             isAnimating: model.showAgentActivity && !model.reduceMotion
                         )
                     }
 
-                    Text(model.agentAnimationStyle.detail)
+                    Text("随机的心电轨迹：节拍有快有慢，波峰有高有低，看久了也找不到循环。")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -741,11 +733,9 @@ private struct AgentToolChip: View {
 /// A miniature of the collapsed wings, so a cue can be judged before the notch
 /// shows it: the same views, at the same scale relationship, on black.
 private struct AgentAnimationPreview: View {
-    let style: AgentAnimationStyle
     let isAnimating: Bool
 
-    /// The previewed turn is DeepSeek's, the tool this project runs on, and it
-    /// started two minutes ago so the timer has something to say.
+    /// The previewed turn is DeepSeek's, the tool this project runs on.
     @State private var activity = AgentActivity(
         id: "preview",
         kind: .dsh,
@@ -760,11 +750,10 @@ private struct AgentAnimationPreview: View {
                 kind: activity.kind,
                 diameter: 22,
                 markSize: 13,
-                isAnimating: isAnimating
+                isAnimating: false
             )
 
             AgentCue(
-                style: style,
                 activity: activity,
                 isAnimating: isAnimating
             )

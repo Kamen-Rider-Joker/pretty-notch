@@ -3,27 +3,17 @@ import SwiftUI
 
 /// The running cue the collapsed right wing shows while a local AI turn works.
 ///
-/// Three faces, three shapes: a heartbeat drawn fresh for every strip, a tiny
-/// radar scope, and a small pixel grid. Every loop is Core Animation, so a turn
-/// lasting minutes costs no SwiftUI frames; only the heartbeat redraws, once
-/// every eighteen seconds.
+/// A random heartbeat traced across the wing: the newest part enters on the right
+/// and drifts left. The scroll is a single Core Animation transform, so a turn
+/// lasting minutes costs no SwiftUI frames; the path is redrawn only once every
+/// eighteen seconds.
 struct AgentCue: View {
-    let style: AgentAnimationStyle
     let activity: AgentActivity
     let isAnimating: Bool
 
     var body: some View {
-        switch style {
-        case .beat:
-            AgentBeatView(color: NSColor(activity.kind.brandColor), isAnimating: isAnimating)
-                .frame(width: 34, height: 14)
-        case .radar:
-            AgentRadarView(color: NSColor(activity.kind.brandColor), isAnimating: isAnimating)
-                .frame(width: 34, height: 14)
-        case .matrix:
-            AgentMatrixView(color: NSColor(activity.kind.brandColor), isAnimating: isAnimating)
-                .frame(width: 34, height: 14)
-        }
+        AgentBeatView(color: NSColor(activity.kind.brandColor), isAnimating: isAnimating)
+            .frame(width: 34, height: 14)
     }
 }
 

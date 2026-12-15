@@ -130,15 +130,6 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// How the right wing draws a running turn. The settings preview and the
-    /// notch read the same value, so what is picked there is what shows up.
-    @Published var agentAnimationStyle: AgentAnimationStyle {
-        didSet {
-            guard oldValue != agentAnimationStyle else { return }
-            defaults.set(agentAnimationStyle.rawValue, forKey: Keys.agentAnimationStyle)
-        }
-    }
-
     /// The tools allowed to take over the wings. Switching one off drops its
     /// running turns immediately; switching all of them off stops the monitor.
     @Published var enabledAgentKinds: Set<AgentKind> {
@@ -239,7 +230,6 @@ final class AppModel: ObservableObject {
         static let hideWhenMenuBarCrowded = "hideWhenMenuBarCrowded"
         static let showLyrics = "showLyrics"
         static let showAgentActivity = "showAgentActivity"
-        static let agentAnimationStyle = "agentAnimationStyle"
         static let enabledAgentKinds = "enabledAgentKinds"
         static let waveformStyle = "waveformStyle"
         static let metricChartStyle = "metricChartStyle"
@@ -259,9 +249,6 @@ final class AppModel: ObservableObject {
         hideWhenMenuBarCrowded = defaults.object(forKey: Keys.hideWhenMenuBarCrowded) as? Bool ?? true
         showLyrics = defaults.object(forKey: Keys.showLyrics) as? Bool ?? true
         showAgentActivity = defaults.object(forKey: Keys.showAgentActivity) as? Bool ?? true
-        agentAnimationStyle =
-            AgentAnimationStyle(rawValue: defaults.string(forKey: Keys.agentAnimationStyle) ?? "")
-            ?? .beat
         let savedKinds = defaults.stringArray(forKey: Keys.enabledAgentKinds)
         enabledAgentKinds = Set(
             (savedKinds ?? AgentKind.monitored.map(\.rawValue))
