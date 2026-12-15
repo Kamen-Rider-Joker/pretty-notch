@@ -5,6 +5,105 @@ import XCTest
 
 final class AgentMonitorTests: XCTestCase {
     @MainActor
+    func testTurnThatStartedBeforeTheLaunchWindowStillAppears() async throws {
+        let temp = FileManager.default.temporaryDirectory
+        let path = try XCTUnwrap(try temp.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath)
+        let home = URL(fileURLWithPath: path).appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let codex = home.appendingPathComponent(".codex/sessions")
+        try FileManager.default.createDirectory(at: codex, withIntermediateDirectories: true)
+
+        // A turn that has been streaming for a while: the start record is far
+        // beyond the tail a launch scan reads, so only the newest boundary in the
+        // file can tell the badge it is still running.
+        let meta = #"{"type":"session_meta","payload":{"session_id":"s1","cwd":"/tmp/project"}}"# + "\n"
+        let start = #"{"type":"event_msg","payload":{"type":"task_started"}}"# + "\n"
+        let filler = String(
+            repeating: #"{"type":"event_msg","payload":{"type":"token_count"}}"# + "\n",
+            count: 8_000
+        )
+        try Data((meta + start + filler).utf8)
+            .write(to: codex.appendingPathComponent("long.jsonl"))
+
+        let monitor = AgentActivityMonitor(home: home)
+        let scanned = expectation(description: "long turn found")
+        monitor.onTasksChanged = { tasks in
+            XCTAssertEqual(tasks.count, 1)
+            XCTAssertEqual(tasks.first?.kind, .chatgpt)
+            scanned.fulfill()
+        }
+        monitor.monitor([.chatgpt])
+        await fulfillment(of: [scanned], timeout: 4)
+    }
+
+    @MainActor
+    func testFinishedTurnIsNotRevivedByItsOldStart() async throws {
+        let temp = FileManager.default.temporaryDirectory
+        let path = try XCTUnwrap(try temp.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath)
+        let home = URL(fileURLWithPath: path).appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let codex = home.appendingPathComponent(".codex/sessions")
+        try FileManager.default.createDirectory(at: codex, withIntermediateDirectories: true)
+
+        let meta = #"{"type":"session_meta","payload":{"session_id":"s1","cwd":"/tmp/project"}}"# + "\n"
+        let start = #"{"type":"event_msg","payload":{"type":"task_started"}}"# + "\n"
+        let filler = String(
+            repeating: #"{"type":"event_msg","payload":{"type":"token_count"}}"# + "\n",
+            count: 8_000
+        )
+        let complete = #"{"type":"event_msg","payload":{"type":"turn_aborted"}}"# + "\n"
+        try Data((meta + start + filler + complete).utf8)
+            .write(to: codex.appendingPathComponent("done.jsonl"))
+
+        let monitor = AgentActivityMonitor(home: home)
+        let scanned = expectation(description: "no turn reported")
+        monitor.onTasksChanged = { tasks in
+            XCTAssertTrue(tasks.isEmpty)
+            scanned.fulfill()
+        }
+        monitor.monitor([.chatgpt])
+        await fulfillment(of: [scanned], timeout: 4)
+    }
+
+    @MainActor
+    func testAbortedTurnClosesTheTask() async throws {
+        let temp = FileManager.default.temporaryDirectory
+        let path = try XCTUnwrap(try temp.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath)
+        let home = URL(fileURLWithPath: path).appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let codex = home.appendingPathComponent(".codex/sessions")
+        try FileManager.default.createDirectory(at: codex, withIntermediateDirectories: true)
+
+        let meta = #"{"type":"session_meta","payload":{"id":"s1","cwd":"/tmp/project"}}"# + "\n"
+        let start = #"{"type":"event_msg","payload":{"type":"task_started"}}"# + "\n"
+        let file = codex.appendingPathComponent("rollout.jsonl")
+        try Data((meta + start).utf8).write(to: file)
+
+        let monitor = AgentActivityMonitor(home: home)
+        let running = expectation(description: "turn running")
+        var isFirst = true
+        monitor.onTasksChanged = { tasks in
+            if isFirst, tasks.map(\.id) == ["chatgpt:s1"] {
+                isFirst = false
+                running.fulfill()
+            }
+        }
+        monitor.monitor([.chatgpt])
+        await fulfillment(of: [running], timeout: 4)
+
+        let closed = expectation(description: "abort closes the turn")
+        monitor.onTasksChanged = { tasks in
+            if tasks.isEmpty { closed.fulfill() }
+        }
+        let abort = #"{"type":"event_msg","payload":{"type":"turn_aborted","reason":"interrupted"}}"# + "\n"
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(abort.utf8))
+        try handle.close()
+        await fulfillment(of: [closed], timeout: 5)
+    }
+
+    @MainActor
     func testReconfigurationDropsOldCallbacksAndOnlyReportsLiveSelectedTurns() async throws {
         let temp = FileManager.default.temporaryDirectory
         let path = try XCTUnwrap(try temp.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath)

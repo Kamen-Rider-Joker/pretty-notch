@@ -253,6 +253,12 @@ private final class AgentFileWatcher {
                 files.formUnion(recentFiles(in: root, suffix: root == dshCacheRoot ? "json" : "jsonl"))
             }
         }
+        // A turn that has stopped writing its transcript can still be on the badge.
+        // The quiet pass re-reads the tail of the files behind it, so a missing
+        // completion is repaired instead of waiting for the 45 minute expiry.
+        if files.isEmpty, !next.isEmpty {
+            files.formUnion(openCodexFiles(for: next))
+        }
         for url in files {
             if url.path.hasPrefix(dshCacheRoot.path) {
                 scanDSH(url, full: full, snapshot: &next, started: &started)
@@ -273,7 +279,10 @@ private final class AgentFileWatcher {
         tasks = next
         #if DEBUG
         if CommandLine.arguments.contains("--log-agents") {
-            print("AGENT_SCAN reason=\(reason) changed=\(changed) started=\(started.count) active=\(next.count)")
+            let ids = next.keys.sorted().joined(separator: ",")
+            let state = "changed=\(changed) started=\(started.count) active=\(next.count)"
+            print("AGENT_SCAN reason=\(reason) \(state) ids=\(ids)")
+            fflush(stdout)
         }
         #endif
         guard changed || reason == "initial" else { return }
@@ -390,45 +399,125 @@ private final class AgentFileWatcher {
         snapshot: inout [String: AgentActivity],
         started: inout [AgentActivity]
     ) {
-        guard let read = readNewLines(url), !read.lines.isEmpty else { return }
         let path = url.path
         var session =
             codexSessions[path]
             ?? CodexSession(id: url.deletingPathExtension().lastPathComponent, cwd: nil)
 
-        for line in read.lines {
-            guard let object = jsonObject(line), let type = object["type"] as? String else { continue }
-            let payload = object["payload"] as? [String: Any] ?? [:]
+        if let read = readNewLines(url), !read.lines.isEmpty {
+            for line in read.lines {
+                guard let object = jsonObject(line), let type = object["type"] as? String else { continue }
+                let payload = object["payload"] as? [String: Any] ?? [:]
 
-            if type == "session_meta" {
-                if let id = payload["id"] as? String { session.id = id }
-                if let directory = payload["cwd"] as? String { session.cwd = directory }
-                codexSessions[path] = session
-                continue
-            }
-            guard type == "event_msg", let kind = payload["type"] as? String else { continue }
+                if type == "session_meta" {
+                    // The newest builds name it session_id; older ones used id.
+                    if let id = (payload["id"] as? String) ?? (payload["session_id"] as? String) {
+                        session.id = id
+                    }
+                    if let directory = payload["cwd"] as? String { session.cwd = directory }
+                    continue
+                }
+                guard type == "event_msg", let kind = payload["type"] as? String else { continue }
 
-            let key = AgentKind.chatgpt.rawValue + ":" + session.id
-            // Any record keeps the turn alive: a long turn must not age out of the
-            // expiry window just because it has not finished yet.
-            let timestamp = eventDate(object) ?? eventDate(payload) ?? read.modified
-            lastSeen[key] = timestamp
+                let key = AgentKind.chatgpt.rawValue + ":" + session.id
+                // Any record keeps the turn alive: a long turn must not age out of
+                // the expiry window just because it has not finished yet.
+                let timestamp = eventDate(object) ?? eventDate(payload) ?? read.modified
+                lastSeen[key] = timestamp
 
-            switch kind {
-            case "task_started":
-                markRunning(
-                    key: key, kind: .chatgpt, title: folderName(session.cwd),
-                    at: eventDate(payload) ?? timestamp,
-                    peekable: !read.isBootstrap || read.isFresh, snapshot: &snapshot, started: &started
-                )
-            case "task_complete", "turn_aborted":
-                snapshot.removeValue(forKey: key)
-                lastSeen.removeValue(forKey: key)
-            default:
-                break
+                switch kind {
+                case "task_started":
+                    markRunning(
+                        key: key, kind: .chatgpt, title: folderName(session.cwd),
+                        at: eventDate(payload) ?? timestamp,
+                        peekable: !read.isBootstrap || read.isFresh, snapshot: &snapshot, started: &started
+                    )
+                case "task_complete", "turn_aborted":
+                    snapshot.removeValue(forKey: key)
+                    lastSeen.removeValue(forKey: key)
+                default:
+                    break
+                }
             }
         }
+
+        // The transcript's newest boundary has the last word. Reading it from the
+        // end repairs a closing write that was never parsed, and finds a turn that
+        // began before the launch scan's cursor window.
+        let key = AgentKind.chatgpt.rawValue + ":" + session.id
+        switch codexBoundary(url) {
+        case .finished:
+            snapshot.removeValue(forKey: key)
+            lastSeen.removeValue(forKey: key)
+        case .running(let date):
+            if snapshot[key] == nil {
+                // The boundary that opens a turn can be hours old; the file's own
+                // write time keeps the expiry from dropping a turn that is alive.
+                lastSeen[key] = max(date ?? .distantPast, modifiedDate(of: url) ?? .distantPast)
+                markRunning(
+                    key: key, kind: .chatgpt, title: folderName(session.cwd),
+                    at: date ?? Date(), peekable: false, snapshot: &snapshot, started: &started
+                )
+            }
+        case .none:
+            break
+        }
         codexSessions[path] = session
+    }
+
+    /// The newest turn boundary a Codex transcript knows about.
+    private enum CodexBoundary {
+        case running(Date?)
+        case finished
+    }
+
+    /// Reads the transcript's tail and finds the latest boundary in it.
+    ///
+    /// The event cursor can be out of step with the file (a write that landed
+    /// while the app was busy, a launch that starts mid-file), so the badge is
+    /// corrected from the file itself on every scan.
+    private func codexBoundary(_ url: URL) -> CodexBoundary? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let end = try? handle.seekToEnd(), end > 0 else { return nil }
+
+        // The latest boundary is usually in the last few writes; a long turn can
+        // push it far back, which only a fresh launch has to pay for.
+        for window in [64 * 1024, 1024 * 1024, 4 * 1024 * 1024] {
+            let length = min(UInt64(window), end)
+            guard (try? handle.seek(toOffset: end - length)) != nil,
+                let data = try? handle.read(upToCount: Int(length))
+            else { return nil }
+            if let boundary = newestBoundary(in: data) { return boundary }
+            if length == end { break }
+        }
+        return nil
+    }
+
+    private func modifiedDate(of url: URL) -> Date? {
+        (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+    }
+
+    private func newestBoundary(in data: Data) -> CodexBoundary? {
+        var latest: (offset: Int, kind: String)?
+        for kind in ["task_started", "task_complete", "turn_aborted"] {
+            let marker = Data(("\"type\":\"" + kind + "\"").utf8)
+            guard let range = data.range(of: marker, options: .backwards) else { continue }
+            if latest == nil || range.lowerBound > latest!.offset {
+                latest = (range.lowerBound, kind)
+            }
+        }
+        guard let latest else { return nil }
+        guard latest.kind == "task_started" else { return .finished }
+        return .running(timestamp(ofLineAt: latest.offset, in: data))
+    }
+
+    /// The record's own timestamp, read from the line that holds the marker.
+    private func timestamp(ofLineAt offset: Int, in data: Data) -> Date? {
+        let start = data[..<offset].lastIndex(of: 0x0A).map { data.index(after: $0) } ?? data.startIndex
+        let end = data[offset...].firstIndex(of: 0x0A) ?? data.endIndex
+        guard let object = jsonObject(Data(data[start..<end])) else { return nil }
+        return eventDate(object)
     }
 
     /// Claude Code ends every turn with a `system` / `turn_duration` record and
@@ -538,8 +627,10 @@ private final class AgentFileWatcher {
         let isFresh = isBootstrap && size < 65_536 && Date().timeIntervalSince(modified) < 6
         if isBootstrap {
             leftovers[path] = nil
-            codexSessions[path] = nil
             cursors[path] = nil
+            // The session id learned on an earlier read is kept: a tail read
+            // starts past the metadata, and switching the key would abandon the
+            // turn that is already on the badge.
         }
         guard size > start, let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
@@ -569,6 +660,17 @@ private final class AgentFileWatcher {
     }
 
     // MARK: - Discovery
+
+    /// The transcripts behind the turns currently on the badge, so a quiet pass
+    /// can re-read their tails even when no file event arrived.
+    private func openCodexFiles(for tasks: [String: AgentActivity]) -> Set<URL> {
+        var urls: Set<URL> = []
+        for (path, session) in codexSessions {
+            let key = AgentKind.chatgpt.rawValue + ":" + session.id
+            if tasks[key] != nil { urls.insert(URL(fileURLWithPath: path)) }
+        }
+        return urls
+    }
 
     /// Files named by one FSEvents batch. A directory is a new session folder, so
     /// it is listed once; a plain file is parsed directly.

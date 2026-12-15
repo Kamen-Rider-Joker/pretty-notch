@@ -60,7 +60,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         nowPlayingService = NowPlayingService()
         inputMethodMonitor = InputMethodMonitor()
         lyricsService = LyricsService()
+        #if DEBUG
+        agentMonitor = DebugSupport.agentHome.map { AgentActivityMonitor(home: $0) } ?? AgentActivityMonitor()
+        #else
         agentMonitor = AgentActivityMonitor()
+        #endif
 
         configureActions()
 

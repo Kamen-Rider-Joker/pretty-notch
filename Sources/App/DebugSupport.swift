@@ -45,6 +45,16 @@ enum DebugSupport {
         CommandLine.arguments.contains("--peek-agent")
     }
 
+    /// Points the agent watcher at a scratch home, so the transcript reader can be
+    /// driven end to end without touching the real one.
+    static var agentHome: URL? {
+        let arguments = CommandLine.arguments
+        guard let index = arguments.firstIndex(of: "--agent-home"),
+            arguments.indices.contains(index + 1)
+        else { return nil }
+        return URL(fileURLWithPath: arguments[index + 1])
+    }
+
     /// Three turns at once, so the right wing's rotation can be watched.
     static var wantsAgentDemoMulti: Bool {
         CommandLine.arguments.contains("--agent-demo-multi")
