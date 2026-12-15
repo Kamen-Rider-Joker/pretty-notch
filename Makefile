@@ -2,7 +2,7 @@
 
 PROJECT := PrettyNotch.xcodeproj
 SCHEME := PrettyNotch
-VERSION := 1.7.0
+VERSION := 1.7.1
 DEBUG_BUILD := build
 RELEASE_BUILD := build-release
 # Local self-signed identity keeps the Accessibility grant across rebuilds; a

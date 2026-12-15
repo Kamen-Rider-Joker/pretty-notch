@@ -38,6 +38,15 @@ final class AgentActivityMonitor {
     /// Last time a source still reported the task, used only for expiry. Keeping
     /// it out of `AgentActivity` means a busy turn does not republish the list.
     private var lastSeen: [String: Date] = [:]
+    /// Per-file Codex metadata. A transcript's `session_meta` only appears at the
+    /// top, so a later read that sees only the turn's end must still use the same
+    /// session id the turn started under.
+    private var codexSessions: [String: CodexSession] = [:]
+
+    private struct CodexSession {
+        var id: String
+        var cwd: String?
+    }
 
     private lazy var dshCacheRoot: URL = fileManager.homeDirectoryForCurrentUser
         .appendingPathComponent(".dsh/storages/session_projcache/sessions", isDirectory: true)
@@ -91,6 +100,7 @@ final class AgentActivityMonitor {
         leftovers.removeAll()
         tasks.removeAll()
         lastSeen.removeAll()
+        codexSessions.removeAll()
         DispatchQueue.main.async { [weak self] in
             self?.onTasksChanged?([])
         }
@@ -324,25 +334,32 @@ final class AgentActivityMonitor {
         started: inout [AgentActivity]
     ) {
         guard let read = readNewLines(url), !read.lines.isEmpty else { return }
-        var sessionID = url.deletingPathExtension().lastPathComponent
-        var cwd: String?
+        let path = url.path
+        var session =
+            codexSessions[path]
+            ?? CodexSession(id: url.deletingPathExtension().lastPathComponent, cwd: nil)
 
         for line in read.lines {
             guard let object = jsonObject(line), let type = object["type"] as? String else { continue }
             let payload = object["payload"] as? [String: Any] ?? [:]
 
             if type == "session_meta" {
-                if let id = payload["id"] as? String { sessionID = id }
-                if let directory = payload["cwd"] as? String { cwd = directory }
+                if let id = payload["id"] as? String { session.id = id }
+                if let directory = payload["cwd"] as? String { session.cwd = directory }
+                codexSessions[path] = session
                 continue
             }
             guard type == "event_msg", let kind = payload["type"] as? String else { continue }
 
-            let key = AgentKind.chatgpt.rawValue + ":" + sessionID
+            let key = AgentKind.chatgpt.rawValue + ":" + session.id
+            // Any record keeps the turn alive: a long turn must not age out of the
+            // expiry window just because it has not finished yet.
+            lastSeen[key] = Date()
+
             switch kind {
             case "task_started":
                 markRunning(
-                    key: key, kind: .chatgpt, title: folderName(cwd),
+                    key: key, kind: .chatgpt, title: folderName(session.cwd),
                     at: eventDate(payload) ?? eventDate(object) ?? Date(),
                     peekable: !read.isBootstrap || read.isFresh, snapshot: &snapshot, started: &started
                 )
@@ -353,6 +370,7 @@ final class AgentActivityMonitor {
                 break
             }
         }
+        codexSessions[path] = session
     }
 
     /// Claude Code ends every turn with a `system` / `turn_duration` record and
@@ -371,6 +389,7 @@ final class AgentActivityMonitor {
             if let id = object["sessionId"] as? String { sessionID = id }
             if let directory = object["cwd"] as? String { cwd = directory }
             let key = AgentKind.claude.rawValue + ":" + sessionID
+            lastSeen[key] = Date()
 
             switch type {
             case "user":
