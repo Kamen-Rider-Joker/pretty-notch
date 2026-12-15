@@ -261,7 +261,7 @@ final class AppModel: ObservableObject {
         showAgentActivity = defaults.object(forKey: Keys.showAgentActivity) as? Bool ?? true
         agentAnimationStyle =
             AgentAnimationStyle(rawValue: defaults.string(forKey: Keys.agentAnimationStyle) ?? "")
-            ?? .timer
+            ?? .beat
         let savedKinds = defaults.stringArray(forKey: Keys.enabledAgentKinds)
         enabledAgentKinds = Set(
             (savedKinds ?? AgentKind.monitored.map(\.rawValue))

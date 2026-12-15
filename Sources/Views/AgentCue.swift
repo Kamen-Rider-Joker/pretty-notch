@@ -19,6 +19,9 @@ struct AgentCue: View {
         case .dots:
             AgentDotsView(color: NSColor(activity.kind.brandColor), isAnimating: isAnimating)
                 .frame(width: 29, height: 14)
+        case .beat:
+            AgentBeatView(color: NSColor(activity.kind.brandColor), isAnimating: isAnimating)
+                .frame(width: 34, height: 14)
         }
     }
 }
@@ -274,6 +277,199 @@ final class AgentPulseDotNSView: NSView {
         dot.opacity = 1
         dot.add(beat, forKey: "breathe")
         dot.add(swell, forKey: "swell")
+    }
+}
+
+// MARK: - Beat
+
+/// A one-second heartbeat traced across the wing, the way a monitor draws a
+/// pulse: the newest part enters on the right and drifts left as it ages.
+///
+/// The path is drawn once and translated by Core Animation, so the loop costs
+/// nothing per frame. A beat a second is also the clock the badge is keeping, so
+/// the motion says "still running" without stopping to be a spinner.
+struct AgentBeatView: NSViewRepresentable {
+    let color: NSColor
+    let isAnimating: Bool
+
+    func makeNSView(context: Context) -> AgentBeatNSView { AgentBeatNSView() }
+
+    func updateNSView(_ nsView: AgentBeatNSView, context: Context) {
+        nsView.configure(color: color, isAnimating: isAnimating)
+    }
+}
+
+final class AgentBeatNSView: NSView {
+    private static let size = CGSize(width: 34, height: 14)
+    private static let beat: CFTimeInterval = 1.25
+    private static let stroke: CGFloat = 1.5
+    private static let baselineY: CGFloat = 4.2
+
+    private let clip = CALayer()
+    private let content = CALayer()
+    private let wash = CAGradientLayer()
+    private let washMask = CAShapeLayer()
+    private let trace = CAShapeLayer()
+    private let fade = CAGradientLayer()
+    private var configuredColor: NSColor?
+    private var isAnimating = false
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.masksToBounds = false
+
+        clip.masksToBounds = true
+        fade.startPoint = CGPoint(x: 0, y: 0.5)
+        fade.endPoint = CGPoint(x: 1, y: 0.5)
+        fade.colors = [
+            NSColor.white.withAlphaComponent(0.32).cgColor,
+            NSColor.white.withAlphaComponent(1.0).cgColor,
+        ]
+        fade.locations = [0, 0.75]
+        clip.mask = fade
+
+        wash.startPoint = CGPoint(x: 0.5, y: 0)
+        wash.endPoint = CGPoint(x: 0.5, y: 1)
+        wash.locations = [0, 0.55, 1]
+        washMask.fillColor = NSColor.black.cgColor
+        washMask.strokeColor = NSColor.black.cgColor
+        washMask.lineWidth = Self.stroke
+        washMask.lineJoin = .round
+        wash.mask = washMask
+
+        trace.fillColor = NSColor.clear.cgColor
+        trace.lineWidth = Self.stroke
+        trace.lineJoin = .round
+        trace.lineCap = .round
+
+        content.addSublayer(wash)
+        content.addSublayer(trace)
+        clip.addSublayer(content)
+        layer?.addSublayer(clip)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("AgentBeatNSView is created in code only")
+    }
+
+    func configure(color: NSColor, isAnimating: Bool) {
+        if configuredColor != color {
+            configuredColor = color
+            trace.strokeColor = color.withAlphaComponent(0.95).cgColor
+            wash.colors = [
+                color.withAlphaComponent(0.34).cgColor,
+                color.withAlphaComponent(0.10).cgColor,
+                color.withAlphaComponent(0).cgColor,
+            ]
+        }
+        if isAnimating != self.isAnimating {
+            self.isAnimating = isAnimating
+            updateAnimation()
+        }
+    }
+
+    override var intrinsicContentSize: NSSize { Self.size }
+
+    override func layout() {
+        super.layout()
+        guard bounds.width > 1, bounds.height > 1 else { return }
+
+        let width = Self.size.width
+        let height = Self.size.height
+        let origin = CGPoint(
+            x: (bounds.width - width) / 2,
+            y: (bounds.height - height) / 2
+        )
+        let contentRect = CGRect(x: 0, y: 0, width: width * 3, height: height)
+        let path = beatPath(width: width, height: height)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        clip.frame = CGRect(origin: origin, size: Self.size)
+        fade.frame = clip.bounds
+        content.frame = contentRect
+        wash.frame = contentRect
+        washMask.frame = contentRect
+        washMask.path = washPath(width: width, height: height)
+        trace.frame = contentRect
+        trace.path = path
+        CATransaction.commit()
+
+        updateAnimation()
+    }
+
+    private func beatPath(width: CGFloat, height: CGFloat) -> CGPath {
+        let path = CGMutablePath()
+        let base = Self.baselineY
+        for segment in 0..<3 {
+            let x = CGFloat(segment) * width
+            path.move(to: CGPoint(x: x, y: base))
+            path.addLine(to: CGPoint(x: x + 14.0, y: base))
+            // P wave: the small lift before the spike.
+            path.addLine(to: CGPoint(x: x + 15.2, y: base + 1.3))
+            path.addLine(to: CGPoint(x: x + 16.4, y: base))
+            // QRS: the spike itself.
+            path.addLine(to: CGPoint(x: x + 19.2, y: base))
+            path.addLine(to: CGPoint(x: x + 20.3, y: base - 1.8))
+            path.addLine(to: CGPoint(x: x + 21.9, y: base + 8.2))
+            path.addLine(to: CGPoint(x: x + 23.5, y: base - 2.4))
+            path.addLine(to: CGPoint(x: x + 24.7, y: base))
+            // T wave: the recovery hump.
+            path.addLine(to: CGPoint(x: x + 26.2, y: base))
+            path.addLine(to: CGPoint(x: x + 27.8, y: base + 2.2))
+            path.addLine(to: CGPoint(x: x + 29.4, y: base))
+            path.addLine(to: CGPoint(x: x + width, y: base))
+        }
+        return path
+    }
+
+    /// The same profile closed along the baseline, so the area under the pulse
+    /// can be filled with a fading wash instead of a bare hairline.
+    private func washPath(width: CGFloat, height: CGFloat) -> CGPath {
+        let path = CGMutablePath()
+        let base = Self.baselineY
+        var first = true
+        for segment in 0..<3 {
+            let x = CGFloat(segment) * width
+            let points: [(CGFloat, CGFloat)] = [
+                (0, base), (14.0, base), (15.2, base + 1.3), (16.4, base),
+                (19.2, base), (20.3, base - 1.8), (21.9, base + 8.2),
+                (23.5, base - 2.4), (24.7, base), (26.2, base),
+                (27.8, base + 2.2), (29.4, base), (width, base),
+            ]
+            for (dx, y) in points {
+                let p = CGPoint(x: x + dx, y: y)
+                if first {
+                    path.move(to: p)
+                    first = false
+                } else {
+                    path.addLine(to: p)
+                }
+            }
+            path.addLine(to: CGPoint(x: x + width, y: 0))
+            path.addLine(to: CGPoint(x: x, y: 0))
+            path.closeSubpath()
+            first = true
+        }
+        return path
+    }
+
+    private func updateAnimation() {
+        guard isAnimating else {
+            content.removeAllAnimations()
+            return
+        }
+        guard content.animation(forKey: "scroll") == nil else { return }
+
+        let scroll = CAKeyframeAnimation(keyPath: "transform.translation.x")
+        scroll.values = [0, -Self.size.width]
+        scroll.keyTimes = [0, 1]
+        scroll.duration = Self.beat
+        scroll.repeatCount = .infinity
+        scroll.timingFunction = CAMediaTimingFunction(name: .linear)
+        content.add(scroll, forKey: "scroll")
     }
 }
 

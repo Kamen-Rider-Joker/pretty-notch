@@ -110,11 +110,13 @@ struct NeckStatusBar: View {
             // on the disc at the same time, which read as a smudge. The light
             // behind it morphs to the next tool's colour instead, and only the
             // reading on the right fades — every value there has the same shape.
+            // The pulse already carries the motion; the disc only breathes for
+            // the cues that have no rhythm of their own.
             AgentBadge(
                 kind: wing.kind,
                 diameter: 30,
                 markSize: 18,
-                isAnimating: !model.reduceMotion
+                isAnimating: !model.reduceMotion && model.agentAnimationStyle != .beat
             )
             .frame(height: barHeight)
         } else if let track = model.track, showsArtwork {
