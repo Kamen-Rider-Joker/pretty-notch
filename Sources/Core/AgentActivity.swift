@@ -4,8 +4,8 @@ import SwiftUI
 /// A local AI coding tool the island can observe.
 ///
 /// The collapsed right wing is only about 51 pt wide, so a running turn shows
-/// just its mark and spinner; the announcement tab uses `displayName` because
-/// it has the full bar to itself.
+/// just its mark and the running cue; the announcement tab uses `displayName`
+/// because it has the full bar to itself.
 enum AgentKind: String, CaseIterable, Identifiable, Sendable {
     case dsh
     case chatgpt

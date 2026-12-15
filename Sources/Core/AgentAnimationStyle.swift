@@ -2,24 +2,24 @@ import Foundation
 
 /// How the right wing shows a running turn while the agent is working.
 ///
-/// Three faces, three jobs: a pulse that says "still alive" without stopping to
-/// spin, the elapsed time, or the shape people already read as an assistant
-/// writing. The settings picker and the wing read the same value.
+/// Three faces that do not share a shape: a random pulse drawn as a line, a tiny
+/// radar scope, and a small grid of pixels. The settings picker and the wing
+/// read the same value.
 enum AgentAnimationStyle: String, CaseIterable, Identifiable {
-    /// A heartbeat traced across the wing, one beat every 1.25 seconds.
+    /// A random heartbeat: a line whose rhythm and spikes never repeat.
     case beat
-    /// The turn's elapsed time next to a dot that breathes with the clock.
-    case timer
-    /// Three dots breathing in sequence.
-    case dots
+    /// A radar scope: rings, a sweeping beam and echoes.
+    case radar
+    /// A ten-by-four grid of pixels crossed by a diagonal wave.
+    case matrix
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .beat: return "心跳"
-        case .timer: return "计时"
-        case .dots: return "呼吸点"
+        case .radar: return "雷达"
+        case .matrix: return "矩阵"
         }
     }
 
@@ -27,11 +27,11 @@ enum AgentAnimationStyle: String, CaseIterable, Identifiable {
     var detail: String {
         switch self {
         case .beat:
-            return "一条每秒走一格的心电轨迹，越靠右越新——像监视器上的脉搏，不用转圈也能看出它还活着。"
-        case .timer:
-            return "右翼显示本次任务已用时间，只用一个呼吸的点表示仍在运行。"
-        case .dots:
-            return "三个点依次呼吸，最容易读成「正在书写」。"
+            return "随机的心电轨迹：节拍有快有慢，波峰有高有低，看久了也找不到循环。"
+        case .radar:
+            return "一圈低亮的刻度，一道光弧扫过，几点回波依次亮起。"
+        case .matrix:
+            return "十列四行的像素格：一道亮带斜着扫过，偶尔有格子自己闪一下。"
         }
     }
 }
