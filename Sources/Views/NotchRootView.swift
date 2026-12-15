@@ -148,7 +148,10 @@ struct NotchRootView: View {
                 .lineLimit(1)
 
             if !agent.title.isEmpty {
-                Text(agent.title)
+                // "DeepSeek Harness · pretty-notch": without the separator the
+                // folder sits against the tool name and reads as a second product
+                // name instead of the place the turn is running.
+                Text("·  \(agent.title)")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(Theme.tertiaryText)
                     .lineLimit(1)
