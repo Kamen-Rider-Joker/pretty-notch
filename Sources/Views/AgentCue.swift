@@ -57,8 +57,9 @@ struct AgentDiscView: NSViewRepresentable {
 final class AgentDiscNSView: NSView {
     /// Resting tint, plus the extra the breathing layer adds at its peak.
     private static let restingAlpha: CGFloat = 0.16
-    private static let pulseAlpha: CGFloat = 0.14
-    private static let period: CFTimeInterval = 2.4
+    private static let pulseAlpha: CGFloat = 0.15
+    private static let period: CFTimeInterval = 2.6
+    private static let tintDuration: CFTimeInterval = 0.3
 
     private let base = CAShapeLayer()
     private let pulse = CAShapeLayer()
@@ -81,9 +82,19 @@ final class AgentDiscNSView: NSView {
 
     func configure(color: NSColor, isAnimating: Bool) {
         if configuredColor != color {
+            let isRecolour = configuredColor != nil
             configuredColor = color
-            base.fillColor = color.withAlphaComponent(Self.restingAlpha).cgColor
-            pulse.fillColor = color.withAlphaComponent(Self.pulseAlpha).cgColor
+            let resting = color.withAlphaComponent(Self.restingAlpha).cgColor
+            let peak = color.withAlphaComponent(Self.pulseAlpha).cgColor
+            if isRecolour {
+                // Let the light behind the mark move to the next tool's colour
+                // while the mark itself cuts over.
+                animate(fill: resting, on: base)
+                animate(fill: peak, on: pulse)
+            } else {
+                base.fillColor = resting
+                pulse.fillColor = peak
+            }
         }
         if isAnimating != self.isAnimating {
             self.isAnimating = isAnimating
@@ -111,17 +122,30 @@ final class AgentDiscNSView: NSView {
         }
         guard pulse.animation(forKey: "breathe") == nil else { return }
 
+        // Inhale faster than it exhales and hold at the top for a moment: a
+        // symmetric sine reads like a fading lamp rather than a breath.
         let breathe = CAKeyframeAnimation(keyPath: "opacity")
-        breathe.values = [0, 1, 0]
-        breathe.keyTimes = [0, 0.5, 1]
+        breathe.values = [0, 1, 1, 0]
+        breathe.keyTimes = [0, 0.22, 0.38, 1]
         breathe.duration = Self.period
         breathe.repeatCount = .infinity
         breathe.timingFunctions = [
-            CAMediaTimingFunction(name: .easeInEaseOut),
+            CAMediaTimingFunction(name: .easeOut),
+            CAMediaTimingFunction(name: .linear),
             CAMediaTimingFunction(name: .easeInEaseOut),
         ]
         pulse.opacity = 0
         pulse.add(breathe, forKey: "breathe")
+    }
+
+    private func animate(fill color: CGColor, on layer: CAShapeLayer) {
+        let animation = CABasicAnimation(keyPath: "fillColor")
+        animation.fromValue = layer.fillColor
+        animation.toValue = color
+        animation.duration = Self.tintDuration
+        animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        layer.fillColor = color
+        layer.add(animation, forKey: "fill")
     }
 }
 
@@ -175,7 +199,8 @@ struct AgentPulseDotView: NSViewRepresentable {
 }
 
 final class AgentPulseDotNSView: NSView {
-    private static let period: CFTimeInterval = 2.4
+    // The same clock as the disc, so the two pulses read as one breath.
+    private static let period: CFTimeInterval = 2.6
 
     private let dot = CAShapeLayer()
     private var configuredColor: NSColor?
@@ -222,17 +247,33 @@ final class AgentPulseDotNSView: NSView {
         }
         guard dot.animation(forKey: "breathe") == nil else { return }
 
-        let breathe = CAKeyframeAnimation(keyPath: "opacity")
-        breathe.values = [0.35, 1.0, 0.35]
-        breathe.keyTimes = [0, 0.5, 1]
-        breathe.duration = Self.period
-        breathe.repeatCount = .infinity
-        breathe.timingFunctions = [
+        // A beat, not a sine: brighten quickly, ease back slowly, so the dot
+        // reads as a pulse keeping time rather than as a lamp being dimmed.
+        let beat = CAKeyframeAnimation(keyPath: "opacity")
+        beat.values = [0.38, 1.0, 0.86, 0.38]
+        beat.keyTimes = [0, 0.22, 0.38, 1]
+        beat.duration = Self.period
+        beat.repeatCount = .infinity
+        beat.timingFunctions = [
+            CAMediaTimingFunction(name: .easeOut),
             CAMediaTimingFunction(name: .easeInEaseOut),
             CAMediaTimingFunction(name: .easeInEaseOut),
         ]
+
+        let swell = CAKeyframeAnimation(keyPath: "transform.scale")
+        swell.values = [0.94, 1.06, 1.02, 0.94]
+        swell.keyTimes = [0, 0.22, 0.38, 1]
+        swell.duration = Self.period
+        swell.repeatCount = .infinity
+        swell.timingFunctions = [
+            CAMediaTimingFunction(name: .easeOut),
+            CAMediaTimingFunction(name: .easeInEaseOut),
+            CAMediaTimingFunction(name: .easeInEaseOut),
+        ]
+
         dot.opacity = 1
-        dot.add(breathe, forKey: "breathe")
+        dot.add(beat, forKey: "breathe")
+        dot.add(swell, forKey: "swell")
     }
 }
 
@@ -253,11 +294,13 @@ struct AgentDotsView: NSViewRepresentable {
 }
 
 final class AgentDotsNSView: NSView {
-    private static let diameter: CGFloat = 5.5
-    private static let gap: CGFloat = 6
-    private static let period: CFTimeInterval = 1.25
-    private static let stagger: CFTimeInterval = 0.24
-    private static let restingOpacity: Float = 0.30
+    private static let diameter: CGFloat = 5.8
+    private static let gap: CGFloat = 6.2
+    private static let period: CFTimeInterval = 1.1
+    private static let stagger: CFTimeInterval = 0.22
+    /// Dim is still clearly visible: the cue must never look like it switched
+    /// itself off between two beats.
+    private static let restingOpacity: Float = 0.42
 
     private let dots = (0..<3).map { _ in CAShapeLayer() }
     private var configuredColor: NSColor?
@@ -337,22 +380,23 @@ final class AgentDotsNSView: NSView {
         for (index, dot) in dots.enumerated() {
             guard dot.animation(forKey: "breathe") == nil else { continue }
 
-            // Light fast, fade slowly: the dot reads as a tap rather than a
-            // pump, which is what a typing indicator looks like.
+            // Pop in fast, hold for a beat, then fall away slowly. The hold is
+            // what makes three dots read as someone typing instead of as a row
+            // of lights being dimmed.
             let fade = CAKeyframeAnimation(keyPath: "opacity")
-            fade.values = [Self.restingOpacity, 1.0, Self.restingOpacity]
-            fade.keyTimes = [0, 0.3, 1]
+            fade.values = [Self.restingOpacity, 1.0, 1.0, Self.restingOpacity]
+            fade.keyTimes = [0, 0.16, 0.26, 0.62]
             fade.duration = Self.period
             fade.repeatCount = .infinity
-            fade.timingFunctions = [timing, timing]
+            fade.timingFunctions = [timing, timing, timing]
             fade.beginTime = now + Double(index) * Self.stagger
 
             let swell = CAKeyframeAnimation(keyPath: "transform.scale")
-            swell.values = [0.86, 1.06, 0.86]
-            swell.keyTimes = [0, 0.3, 1]
+            swell.values = [0.9, 1.12, 1.12, 0.9]
+            swell.keyTimes = [0, 0.16, 0.26, 0.62]
             swell.duration = Self.period
             swell.repeatCount = .infinity
-            swell.timingFunctions = [timing, timing]
+            swell.timingFunctions = [timing, timing, timing]
             swell.beginTime = now + Double(index) * Self.stagger
 
             dot.opacity = 1

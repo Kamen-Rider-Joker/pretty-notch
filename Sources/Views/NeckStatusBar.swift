@@ -69,7 +69,7 @@ struct NeckStatusBar: View {
     private enum AgentSwap {
         /// Ease-in-out rather than a spring: the reading should land without a
         /// bounce.
-        static let animation = Animation.easeInOut(duration: 0.2)
+        static let animation = Animation.easeInOut(duration: 0.18)
 
         /// Opacity plus a slight scale-down, so a number swap reads as a breath
         /// rather than as a flicker.
@@ -107,8 +107,9 @@ struct NeckStatusBar: View {
     private var leftWing: some View {
         if let wing = agentWing {
             // The mark cuts over at once: cross-fading two logos left both glyphs
-            // on the disc at the same time, which read as a smudge. Only the
-            // reading on the right fades, where every value has the same shape.
+            // on the disc at the same time, which read as a smudge. The light
+            // behind it morphs to the next tool's colour instead, and only the
+            // reading on the right fades — every value there has the same shape.
             AgentBadge(
                 kind: wing.kind,
                 diameter: 30,
@@ -116,10 +117,6 @@ struct NeckStatusBar: View {
                 isAnimating: !model.reduceMotion
             )
             .frame(height: barHeight)
-            // Only a different tool changes what the wings show: two sessions of
-            // the same tool look identical, so switching between them would read
-            // as a stutter for no new information.
-            .id(wing.kind.rawValue)
         } else if let track = model.track, showsArtwork {
             if let artwork = track.artwork {
                 SpinningArtworkView(
