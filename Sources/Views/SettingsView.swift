@@ -190,12 +190,12 @@ struct SettingsView: View {
                 Divider()
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("进行中动效")
+                    Text("进行中提示")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
 
                     HStack(spacing: 12) {
-                        Picker("进行中动效", selection: $model.agentAnimationStyle) {
+                        Picker("进行中提示", selection: $model.agentAnimationStyle) {
                             ForEach(AgentAnimationStyle.allCases) { style in
                                 Text(style.title).tag(style)
                             }
@@ -212,6 +212,11 @@ struct SettingsView: View {
                             isAnimating: model.showAgentActivity && !model.reduceMotion
                         )
                     }
+
+                    Text(model.agentAnimationStyle.detail)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .disabled(!model.showAgentActivity)
@@ -733,25 +738,36 @@ private struct AgentToolChip: View {
     }
 }
 
-/// A miniature of the collapsed wings, so an animation can be judged before the
-/// notch shows it: the same views, at the same scale relationship, on black.
+/// A miniature of the collapsed wings, so a cue can be judged before the notch
+/// shows it: the same views, at the same scale relationship, on black.
 private struct AgentAnimationPreview: View {
     let style: AgentAnimationStyle
     let isAnimating: Bool
 
-    /// The previewed turn is DeepSeek's, the tool this project runs on.
-    private let kind = AgentKind.dsh
+    /// The previewed turn is DeepSeek's, the tool this project runs on, and it
+    /// started two minutes ago so the timer has something to say.
+    @State private var activity = AgentActivity(
+        id: "preview",
+        kind: .dsh,
+        title: "pretty-notch",
+        startedAt: Date().addingTimeInterval(-127),
+        updatedAt: Date()
+    )
 
     var body: some View {
         HStack(spacing: 6) {
-            ZStack {
-                Circle()
-                    .fill(kind.brandColor.opacity(0.16))
-                    .frame(width: 22, height: 22)
-                AgentMark(kind: kind, size: 13)
-            }
+            AgentBadge(
+                kind: activity.kind,
+                diameter: 22,
+                markSize: 13,
+                isAnimating: isAnimating
+            )
 
-            animation
+            AgentCue(
+                style: style,
+                activity: activity,
+                isAnimating: isAnimating
+            )
         }
         .frame(width: 84, height: 30)
         .background(
@@ -763,41 +779,5 @@ private struct AgentAnimationPreview: View {
                 .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.8)
         )
         .accessibilityHidden(true)
-    }
-
-    @ViewBuilder
-    private var animation: some View {
-        switch style {
-        case .dots:
-            AgentThinkingDotsView(color: NSColor(kind.brandColor), isAnimating: isAnimating)
-                .frame(width: 30, height: 14)
-        case .comet:
-            AgentCometView(color: NSColor(kind.brandColor), isAnimating: isAnimating)
-                .frame(width: 18, height: 18)
-        case .wave:
-            WaveformView(
-                isPlaying: true,
-                color: kind.brandColor,
-                style: .bars,
-                barCount: 5,
-                animated: isAnimating
-            )
-            .frame(width: 28, height: 14)
-        case .glow:
-            AgentGlowView(color: NSColor(kind.brandColor), isAnimating: isAnimating)
-                .frame(width: 22, height: 22)
-        case .sonar:
-            AgentSonarView(color: NSColor(kind.brandColor), isAnimating: isAnimating)
-                .frame(width: 20, height: 20)
-        case .nebula:
-            AgentNebulaView(color: NSColor(kind.brandColor), isAnimating: isAnimating)
-                .frame(width: 24, height: 24)
-        case .rings:
-            AgentRingsView(color: NSColor(kind.brandColor), isAnimating: isAnimating)
-                .frame(width: 24, height: 24)
-        case .plasma:
-            AgentPlasmaView(color: NSColor(kind.brandColor), isAnimating: isAnimating)
-                .frame(width: 24, height: 24)
-        }
     }
 }

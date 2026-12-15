@@ -58,25 +58,22 @@ struct NeckStatusBar: View {
         .accessibilityElement(children: .contain)
     }
 
-    // MARK: - Reel
+    // MARK: - Swap
 
-    /// How the wings move when the badge switches between two running tools.
+    /// How the right wing changes when the badge switches to another running tool.
     ///
-    /// The outgoing pair leaves through the top edge while the next one rises
-    /// from the island's bottom edge; both wings ride the same animation so the
-    /// two halves never peel apart. The window clips both ends, which is why the
-    /// transition only has to move the content its own height.
-    private enum AgentReel {
-        /// Ease-in-out rather than a spring: a reel should pick up gently and
-        /// land without a bounce, and the two wings must share one timing.
-        static let animation = Animation.easeInOut(duration: 0.45)
+    /// A quick cross-fade, not a full-height scroll: the bar is only 38 pt tall, so
+    /// a scroll kept two rows of numbers on screen at once and read as a glitch
+    /// rather than as a reel. The left wing cuts over instead — two logos
+    /// dissolving through each other look like a smudge.
+    private enum AgentSwap {
+        /// Ease-in-out rather than a spring: the reading should land without a
+        /// bounce.
+        static let animation = Animation.easeInOut(duration: 0.2)
 
-        /// No cross-fade: the two wings travel as one strip, so the outgoing pair
-        /// is clipped by the top edge exactly as the next pair clears the bottom.
-        static let transition = AnyTransition.asymmetric(
-            insertion: .move(edge: .bottom),
-            removal: .move(edge: .top)
-        )
+        /// Opacity plus a slight scale-down, so a number swap reads as a breath
+        /// rather than as a flicker.
+        static let transition = AnyTransition.opacity.combined(with: .scale(scale: 0.92))
     }
 
     // MARK: - Wings
@@ -109,22 +106,20 @@ struct NeckStatusBar: View {
     @ViewBuilder
     private var leftWing: some View {
         if let wing = agentWing {
-            ZStack {
-                ZStack {
-                    Circle()
-                        .fill(wing.kind.brandColor.opacity(0.16))
-                        .frame(width: 30, height: 30)
-
-                    AgentMark(kind: wing.kind, size: 18)
-                }
-                .frame(height: barHeight)
-                // Only a different tool changes what the wings show: two sessions of
-                // the same tool look identical, so reeling between them would read as
-                // a stutter for no new information.
-                .id(wing.kind.rawValue)
-                .transition(AgentReel.transition)
-            }
-            .animation(AgentReel.animation, value: wing.kind.rawValue)
+            // The mark cuts over at once: cross-fading two logos left both glyphs
+            // on the disc at the same time, which read as a smudge. Only the
+            // reading on the right fades, where every value has the same shape.
+            AgentBadge(
+                kind: wing.kind,
+                diameter: 30,
+                markSize: 18,
+                isAnimating: !model.reduceMotion
+            )
+            .frame(height: barHeight)
+            // Only a different tool changes what the wings show: two sessions of
+            // the same tool look identical, so switching between them would read
+            // as a stutter for no new information.
+            .id(wing.kind.rawValue)
         } else if let track = model.track, showsArtwork {
             if let artwork = track.artwork {
                 SpinningArtworkView(
@@ -182,13 +177,18 @@ struct NeckStatusBar: View {
         ZStack {
             switch wing {
             case .running(let agent):
+                // The container keeps its identity so the swap is animated; the
+                // cue inside carries the id that triggers it.
                 ZStack {
-                    agentRunningAnimation(agent)
-                        .frame(height: barHeight)
-                        .id(agent.kind.rawValue)
-                        .transition(AgentReel.transition)
+                    AgentCue(
+                        style: model.agentAnimationStyle,
+                        activity: agent,
+                        isAnimating: !model.reduceMotion
+                    )
+                    .id(agent.kind.rawValue)
+                    .transition(AgentSwap.transition)
                 }
-                .animation(AgentReel.animation, value: agent.kind.rawValue)
+                .animation(AgentSwap.animation, value: agent.kind.rawValue)
             case .completed(let agent):
                 Image(systemName: "checkmark")
                     .font(.system(size: 14, weight: .bold))
@@ -197,66 +197,8 @@ struct NeckStatusBar: View {
                     .transition(.scale(scale: 0.45).combined(with: .opacity))
             }
         }
-        .frame(width: 20, height: 20)
+        .frame(height: barHeight)
         .animation(.spring(response: 0.34, dampingFraction: 0.62), value: wing.isCompleted)
-    }
-
-    /// The running cue, in the style picked in settings.
-    @ViewBuilder
-    private func agentRunningAnimation(_ agent: AgentActivity) -> some View {
-        switch model.agentAnimationStyle {
-        case .dots:
-            AgentThinkingDotsView(
-                color: NSColor(agent.kind.brandColor),
-                isAnimating: !model.reduceMotion
-            )
-            .frame(width: 30, height: 14)
-        case .comet:
-            AgentCometView(
-                color: NSColor(agent.kind.brandColor),
-                isAnimating: !model.reduceMotion
-            )
-            .frame(width: 22, height: 22)
-        case .wave:
-            WaveformView(
-                isPlaying: true,
-                color: agent.kind.brandColor,
-                style: .bars,
-                barCount: 5,
-                animated: !model.reduceMotion
-            )
-            .frame(width: 32, height: 14)
-        case .glow:
-            AgentGlowView(
-                color: NSColor(agent.kind.brandColor),
-                isAnimating: !model.reduceMotion
-            )
-            .frame(width: 24, height: 24)
-        case .sonar:
-            AgentSonarView(
-                color: NSColor(agent.kind.brandColor),
-                isAnimating: !model.reduceMotion
-            )
-            .frame(width: 22, height: 22)
-        case .nebula:
-            AgentNebulaView(
-                color: NSColor(agent.kind.brandColor),
-                isAnimating: !model.reduceMotion
-            )
-            .frame(width: 26, height: 26)
-        case .rings:
-            AgentRingsView(
-                color: NSColor(agent.kind.brandColor),
-                isAnimating: !model.reduceMotion
-            )
-            .frame(width: 26, height: 26)
-        case .plasma:
-            AgentPlasmaView(
-                color: NSColor(agent.kind.brandColor),
-                isAnimating: !model.reduceMotion
-            )
-            .frame(width: 26, height: 26)
-        }
     }
 
     private func waveform(_ track: NowPlayingTrack) -> some View {
