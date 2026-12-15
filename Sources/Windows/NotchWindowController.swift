@@ -144,6 +144,9 @@ final class NotchWindowController: NSObject {
         )
         panel.setFrame(layout.frame(forWindowSize: currentWindowSize), display: false)
         panel.orderFrontRegardless()
+        // A window number only exists once the panel is on screen, and the private
+        // space can only take windows that already exist.
+        SkyLightSpace.adopt(panel)
         startPointerTracking()
     }
 
