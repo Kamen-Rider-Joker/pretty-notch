@@ -32,56 +32,19 @@ enum Diagnostics {
         return formatter
     }()
 
-    /// A session that runs into the megabytes is a session nobody will read; the
-    /// previous file is kept as .1 so the newest run is always complete.
-    private static let maximumBytes: UInt64 = 2 * 1024 * 1024
-
-    private static var handle: FileHandle?
-
-    // MARK: - Lifecycle
+    private static let writer = DiagnosticLogWriter(url: fileURL)
 
     static func setEnabled(_ enabled: Bool) {
         guard enabled != isEnabled else { return }
-        isEnabled = enabled
-
         if enabled {
-            open()
+            isEnabled = true
+            record("session", "logging started")
+            record("session", environment())
         } else {
             record("session", "logging stopped")
-            try? handle?.close()
-            handle = nil
+            isEnabled = false
+            writer.close()
         }
-    }
-
-    private static func open() {
-        let url = fileURL
-        let manager = FileManager.default
-        try? manager.createDirectory(
-            at: url.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        rotateIfNeeded()
-
-        if !manager.fileExists(atPath: url.path) {
-            manager.createFile(atPath: url.path, contents: nil)
-        }
-        handle = try? FileHandle(forWritingTo: url)
-        try? handle?.seekToEnd()
-
-        record("session", "logging started")
-        record("session", environment())
-    }
-
-    private static func rotateIfNeeded() {
-        let url = fileURL
-        guard
-            let size = try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? UInt64,
-            size > maximumBytes
-        else { return }
-
-        let archive = url.deletingPathExtension().appendingPathExtension("1.log")
-        try? FileManager.default.removeItem(at: archive)
-        try? FileManager.default.moveItem(at: url, to: archive)
     }
 
     /// Everything that is expensive to reconstruct later: the geometry the verdict
@@ -113,7 +76,7 @@ enum Diagnostics {
     // MARK: - Writing
 
     static func record(_ category: String, _ message: @autoclosure () -> String) {
-        guard isEnabled, let handle else { return }
+        guard isEnabled else { return }
         let elapsed = ProcessInfo.processInfo.systemUptime - launchUptime
         let line = String(
             format: "%@ %8.2f [%@] %@\n",
@@ -123,7 +86,7 @@ enum Diagnostics {
             message()
         )
         guard let data = line.data(using: .utf8) else { return }
-        try? handle.write(contentsOf: data)
+        writer.append(data)
     }
 
     static func revealInFinder() {
@@ -145,5 +108,63 @@ enum Diagnostics {
 
     static func points(_ value: CGFloat?) -> String {
         value.map(points) ?? "nil"
+    }
+}
+
+/// Writes and rotation are ordered on one queue. Only disabling logging or
+/// terminating the app waits for already submitted writes.
+final class DiagnosticLogWriter {
+    private let queue = DispatchQueue(label: "com.prettynotch.diagnostics", qos: .utility)
+    private let url: URL
+    private let maximumBytes: UInt64
+    private var handle: FileHandle?
+    private var bytes: UInt64 = 0
+
+    init(url: URL, maximumBytes: UInt64 = 2 * 1024 * 1024) {
+        self.url = url
+        self.maximumBytes = maximumBytes
+    }
+
+    func append(_ data: Data) {
+        guard data.count <= maximumBytes else { return }
+        queue.async { [self] in
+            do {
+                if handle == nil { try open() }
+                if bytes + UInt64(data.count) > maximumBytes {
+                    try handle?.close()
+                    handle = nil
+                    let archive = url.deletingPathExtension().appendingPathExtension("1.log")
+                    let manager = FileManager.default
+                    if manager.fileExists(atPath: archive.path) {
+                        try manager.removeItem(at: archive)
+                    }
+                    try manager.moveItem(at: url, to: archive)
+                    try open()
+                }
+                try handle?.write(contentsOf: data)
+                bytes += UInt64(data.count)
+            } catch {
+                try? handle?.close()
+                handle = nil
+            }
+        }
+    }
+
+    private func open() throws {
+        let manager = FileManager.default
+        try manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if !manager.fileExists(atPath: url.path) {
+            manager.createFile(atPath: url.path, contents: nil)
+        }
+        let file = try FileHandle(forWritingTo: url)
+        bytes = try file.seekToEnd()
+        handle = file
+    }
+
+    func close() {
+        queue.sync {
+            try? handle?.close()
+            handle = nil
+        }
     }
 }

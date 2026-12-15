@@ -39,5 +39,8 @@ run: build
 clean:
 	rm -rf $(DEBUG_BUILD) $(RELEASE_BUILD) dist
 
+test:
+	xcrun swift test
+
 lint:
-	xcrun swift-format lint --strict --configuration .swift-format --recursive Sources
+	xcrun swift-format lint --strict --configuration .swift-format --recursive Sources Tests Package.swift

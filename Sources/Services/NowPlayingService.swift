@@ -92,10 +92,13 @@ final class NowPlayingService: NSObject {
         qos: .utility
     )
     private let automation = ScriptedPlayerAutomation()
-    private var accessibilityInFlight = false
-    private var adapterInFlight = false
+    // A pushed snapshot supersedes reads already running on other queues.
+    // Each completion can only finish the request that issued it.
+    private(set) var playbackRevision: UInt = 0
+    private var adapterRead: UInt?
+    private var scriptedRead: UInt?
+    private var accessibilityRead: UInt?
     private var usingAdapterTrack = false
-    private var fallbackInFlight = false
     private var permissionDenied = false
     private var nextAutomationRetry = Date.distantPast
 
@@ -172,9 +175,10 @@ final class NowPlayingService: NSObject {
         tintCache.removeAllObjects()
         artworkInFlight.removeAll()
         artworkFailures.removeAll()
-        fallbackInFlight = false
-        accessibilityInFlight = false
-        adapterInFlight = false
+        playbackRevision &+= 1
+        adapterRead = nil
+        scriptedRead = nil
+        accessibilityRead = nil
         usingAdapterTrack = false
         permissionDenied = false
         nextAutomationRetry = .distantPast
@@ -372,21 +376,27 @@ final class NowPlayingService: NSObject {
     /// MediaRemote access is blocked for third-party apps. If it returns nothing,
     /// fall back to the direct/Apple Events/Accessibility paths.
     private func requestAdapterNowPlaying() {
-        guard !adapterInFlight else { return }
-        adapterInFlight = true
+        guard isRunning, adapterRead == nil else { return }
+        let revision = playbackRevision
+        adapterRead = revision
 
         adapterQueue.async { [weak self] in
             let snapshot = MediaRemoteAdapter.fetch()
             Task { @MainActor [weak self] in
-                guard let self, self.isRunning else { return }
+                guard let self, self.adapterRead == revision else { return }
+                self.adapterRead = nil
+                guard self.playbackRevision == revision else { return }
                 self.applyAdapterResult(snapshot)
             }
         }
     }
 
-    private func applyAdapterResult(_ snapshot: MediaRemoteAdapter.Snapshot?) {
-        adapterInFlight = false
+    func applyAdapterResult(_ snapshot: MediaRemoteAdapter.Snapshot?) {
         lastAdapterEventAt = Date()
+        if snapshot == nil, scriptedRead == playbackRevision || accessibilityRead == playbackRevision {
+            return
+        }
+        playbackRevision &+= 1
 
         guard let snapshot else {
             usingAdapterTrack = false
@@ -427,9 +437,10 @@ final class NowPlayingService: NSObject {
             return
         }
 
+        let revision = playbackRevision
         getNowPlayingInfo(DispatchQueue.global(qos: .utility)) { [weak self] info in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.playbackRevision == revision else { return }
                 let hasTitle = !self.stringValue(info[Key.title])
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                     .isEmpty
@@ -449,7 +460,7 @@ final class NowPlayingService: NSObject {
     /// The work runs on a dedicated serial queue because NSAppleScript is neither
     /// reentrant nor fast enough to run on the main thread during animation.
     private func requestScriptedNowPlaying() {
-        guard !fallbackInFlight else { return }
+        guard scriptedRead != playbackRevision else { return }
         guard Date() >= nextAutomationRetry else { return }
 
         let players = ScriptedPlayer.running()
@@ -459,18 +470,20 @@ final class NowPlayingService: NSObject {
             return
         }
 
-        fallbackInFlight = true
+        let revision = playbackRevision
+        scriptedRead = revision
         let automation = self.automation
         automationQueue.async { [weak self] in
             let result = automation.fetch(from: players)
             Task { @MainActor in
-                self?.applyScriptedResult(result)
+                self?.applyScriptedResult(result, revision: revision)
             }
         }
     }
 
-    private func applyScriptedResult(_ result: ScriptedPlayerAutomation.FetchResult) {
-        fallbackInFlight = false
+    func applyScriptedResult(_ result: ScriptedPlayerAutomation.FetchResult, revision: UInt) {
+        if scriptedRead == revision { scriptedRead = nil }
+        guard playbackRevision == revision else { return }
         usingAdapterTrack = false
 
         guard let scripted = result.track else {
@@ -517,7 +530,7 @@ final class NowPlayingService: NSObject {
     /// Accessibility. This fallback is best-effort and requires the user to have
     /// granted Accessibility (the same permission used by the menu bar guard).
     private func requestAccessibilityNowPlaying() {
-        guard !accessibilityInFlight else { return }
+        guard accessibilityRead != playbackRevision else { return }
         guard AXIsProcessTrusted(), let pid = QQMusicAccessibility.runningPID() else {
             if currentTrack != nil {
                 publish(nil)
@@ -525,17 +538,19 @@ final class NowPlayingService: NSObject {
             return
         }
 
-        accessibilityInFlight = true
+        let revision = playbackRevision
+        accessibilityRead = revision
         accessibilityQueue.async { [weak self] in
             let snapshot = QQMusicAccessibility.fetch(pid: pid)
             Task { @MainActor in
-                self?.applyAccessibilityResult(snapshot)
+                self?.applyAccessibilityResult(snapshot, revision: revision)
             }
         }
     }
 
-    private func applyAccessibilityResult(_ snapshot: QQMusicAccessibility.Snapshot?) {
-        accessibilityInFlight = false
+    private func applyAccessibilityResult(_ snapshot: QQMusicAccessibility.Snapshot?, revision: UInt) {
+        if accessibilityRead == revision { accessibilityRead = nil }
+        guard playbackRevision == revision else { return }
         usingAdapterTrack = false
 
         guard let snapshot else {
@@ -668,14 +683,13 @@ final class NowPlayingService: NSObject {
             return "正在播放"
         }
         if bundleID.contains("qqmusic") { return "QQ 音乐" }
+        if bundleID.contains("netease") { return "网易云音乐" }
         if bundleID.contains("music") { return "Music" }
         if bundleID.contains("spotify") { return "Spotify" }
         if bundleID.contains("podcasts") { return "播客" }
         if bundleID.contains("quicktime") { return "QuickTime" }
         if bundleID.contains("safari") { return "Safari" }
         if bundleID.contains("tidal") { return "TIDAL" }
-        if bundleID.contains("netease") { return "网易云音乐" }
-        if bundleID.contains("qqmusic") { return "QQ 音乐" }
         return "正在播放"
     }
 
@@ -685,7 +699,7 @@ final class NowPlayingService: NSObject {
     /// cover with a single one-shot adapter read and let the existing cache and
     /// decoder handle the image.
     private func requestAdapterArtwork(for trackID: String) {
-        guard !trackID.isEmpty,
+        guard isRunning, !trackID.isEmpty,
             artworkCache.object(forKey: trackID as NSString) == nil,
             !artworkInFlight.contains(trackID),
             !artworkFailures.contains(trackID)

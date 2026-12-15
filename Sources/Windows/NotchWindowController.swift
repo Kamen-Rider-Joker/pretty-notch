@@ -20,7 +20,7 @@ final class NotchWindowController: NSObject {
     private var localPointerMonitor: Any?
     private var hoverDeadline: Task<Void, Never>?
     private var leaveDeadline: Task<Void, Never>?
-    private var lastPointerCheck: CFTimeInterval = 0
+    private let pointerThrottle = PointerThrottle()
     private var fallbackTimer: Timer?
     private var frameLink: CADisplayLink?
     /// Frame statistics of the animation in flight, reported when it settles so a
@@ -45,7 +45,7 @@ final class NotchWindowController: NSObject {
     private var cancellables: Set<AnyCancellable> = []
 
     private var currentWindowSize: CGSize
-    private var targetWindowSize: CGSize
+    private(set) var targetWindowSize: CGSize
     private var velocity = CGSize.zero
     private var lastAnimationTick: CFTimeInterval = 0
     private var isAnimatingExpansion = false
@@ -152,6 +152,7 @@ final class NotchWindowController: NSObject {
 
     func stop() {
         cancelCrowdingDecision()
+        peekTask?.cancel()
         stopPointerTracking()
         stopFrameAnimation()
         cancellables.removeAll()
@@ -368,16 +369,16 @@ final class NotchWindowController: NSObject {
             .map { $0 != nil }
             .removeDuplicates()
             .dropFirst()
-            .sink { [weak self] _ in
-                self?.updateExpandedHeightForTrack()
+            .sink { [weak self] hasTrack in
+                self?.updateExpandedHeightForTrack(hasTrack)
             }
             .store(in: &cancellables)
     }
 
-    private func updateExpandedHeightForTrack() {
+    private func updateExpandedHeightForTrack(_ hasTrack: Bool) {
         guard targetExpanded else { return }
 
-        let size = layout.expandedWindowSize(showingNowPlaying: model.track != nil)
+        let size = layout.expandedWindowSize(showingNowPlaying: hasTrack)
         guard abs(size.height - targetWindowSize.height) > 0.5 else { return }
 
         targetWindowSize = size
@@ -471,6 +472,7 @@ final class NotchWindowController: NSObject {
         guard expected == shouldHide else { return }
 
         if shouldHide {
+            cancelPeek()
             panel.ignoresMouseEvents = true
             guard !isCrowdingHiding || targetWindowSize != layout.crowdedWindowSize else { return }
 
@@ -632,6 +634,7 @@ final class NotchWindowController: NSObject {
             NSEvent.removeMonitor(localPointerMonitor)
             self.localPointerMonitor = nil
         }
+        pointerThrottle.cancel()
         fallbackTimer?.invalidate()
         fallbackTimer = nil
         hoverDeadline?.cancel()
@@ -645,12 +648,7 @@ final class NotchWindowController: NSObject {
         if debugHoldExpansion { return }
         #endif
 
-        // Moves arrive at the screen's refresh rate; the geometry checks only need
-        // to keep up with human intent.
-        let now = CACurrentMediaTime()
-        guard now - lastPointerCheck > 1.0 / 30.0 else { return }
-        lastPointerCheck = now
-        pollPointer()
+        pointerThrottle.submit { [weak self] in self?.pollPointer() }
     }
 
     private var pointerLocation: CGPoint {
@@ -1043,4 +1041,38 @@ final class NotchWindowController: NSObject {
         }
     }
     #endif
+}
+
+/// Sample the live pointer immediately, then at most once per interval.
+@MainActor
+final class PointerThrottle {
+    private var lastCheck: CFTimeInterval = 0
+    private var pending: DispatchWorkItem?
+
+    func submit(_ sample: @escaping () -> Void) {
+        guard pending == nil else { return }
+        let now = CACurrentMediaTime()
+        let remaining = 1.0 / 30.0 - (now - lastCheck)
+        if remaining <= 0 {
+            lastCheck = now
+            sample()
+            return
+        }
+
+        // A final move across the boundary may never be followed by another
+        // event. Read the current position once at the end of this interval.
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.pending = nil
+            self.lastCheck = CACurrentMediaTime()
+            sample()
+        }
+        pending = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + remaining, execute: work)
+    }
+
+    func cancel() {
+        pending?.cancel()
+        pending = nil
+    }
 }

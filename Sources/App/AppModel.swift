@@ -489,10 +489,4 @@ final class AppModel: ObservableObject {
     var isAgentWorking: Bool {
         showAgentActivity && !agentActivities.isEmpty
     }
-
-    /// Whether the wings can show anything at all. Used to keep the file watcher
-    /// stopped instead of scanning for a tool the user has hidden.
-    var shouldMonitorAgents: Bool {
-        showAgentActivity && !enabledAgentKinds.isEmpty
-    }
 }

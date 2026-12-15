@@ -156,7 +156,7 @@ struct SettingsView: View {
     private var aiSection: some View {
         settingsSection(
             title: "AI 任务",
-            subtitle: "开始执行时刘海下探提示一次；读取本机会话文件，不联网；多个任务每 3.5 秒轮换。",
+            subtitle: "开始执行时刘海下探提示一次；读取本机会话文件，不联网；多个任务每 5 秒轮换。",
             headerAccessory: AnyView(
                 Toggle("显示 AI 任务状态", isOn: $model.showAgentActivity)
                     .labelsHidden()
@@ -318,7 +318,7 @@ struct SettingsView: View {
 
                 toggleRow(
                     title: "显示歌词",
-                    detail: "仅发送歌名和歌手，在线匹配同步歌词。",
+                    detail: "仅发送支持的音乐播放器提供的歌名和歌手，跳过浏览器和视频播放器。",
                     isOn: $model.showLyrics
                 )
             }

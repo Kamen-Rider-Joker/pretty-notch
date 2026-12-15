@@ -23,7 +23,12 @@ final class MenuBarSpaceMonitor {
         qos: .utility
     )
     private var timer: Timer?
-    private var spaceTimer: Timer?
+    // AX can be blocked on an unresponsive app. Space checks have their own
+    // serial queue so neither AX nor a slow SkyLight call stalls the other.
+    private let spaceQueue = DispatchQueue(label: "com.yong.prettynotch.display-spaces", qos: .utility)
+    private var spaceTimer: DispatchSourceTimer?
+    private var spaceGeneration = 0
+    private var screenObserver: NSObjectProtocol?
     private var activationObserver: NSObjectProtocol?
     private var spaceObserver: NSObjectProtocol?
     private var powerObservers: [NSObjectProtocol] = []
@@ -43,12 +48,6 @@ final class MenuBarSpaceMonitor {
     /// island retract and then come straight back.
     private var activeApplicationPID: pid_t?
     private var lastTrusted: Bool?
-    private var lastSpace: String?
-
-    /// A desktop switch swaps the whole menu bar, so it needs its own trigger.
-    /// The fingerprint read is one SkyLight call with no cross-process traffic,
-    /// which is cheap enough to sample twice a second.
-    private static let spacePollInterval: TimeInterval = 0.5
 
     /// Gaps between the re-reads that follow a menu bar change.
     ///
@@ -67,11 +66,11 @@ final class MenuBarSpaceMonitor {
     /// This is the anti-flicker rule: while the user is moving, nothing is read,
     /// nothing is decided and the island keeps the state it had. A judgment that
     /// was already running when the next switch arrived is aborted, because it is
-    /// measuring an app that is no longer in front. Only after two seconds of
+    /// measuring an app that is no longer in front. Only after a period of
     /// stillness does one judgment run, about the app the user actually landed on.
     ///
-    /// The price is that a crowded menu bar stays partly covered for those two
-    /// seconds after a switch. That was measured as the better trade: the island
+    /// The price is that a crowded menu bar stays partly covered briefly
+    /// after a switch. That was measured as the better trade: the island
     /// appearing and disappearing twice is far more noticeable than it lingering.
     ///
     /// The incoming app's menus, status items and desktop all land within the
@@ -82,7 +81,7 @@ final class MenuBarSpaceMonitor {
     private static let switchSettleDelay: TimeInterval = 1.2
 
     /// Inset of the first menu (the Apple menu) from the display's left edge.
-    private static let menuBarInset: CGFloat = 10
+    nonisolated private static let menuBarInset: CGFloat = 10
 
     func start() {
         guard !isStarted else { return }
@@ -92,7 +91,7 @@ final class MenuBarSpaceMonitor {
 
         if enabled {
             tick(reason: "launch")
-            startSpaceTimer()
+            startTimers()
         }
 
         activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -126,18 +125,21 @@ final class MenuBarSpaceMonitor {
             }
         }
 
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.screensChanged() }
+        }
+
         installPowerObservers()
     }
 
     func stop() {
         isStarted = false
         isAsleep = false
-        stopTimer()
-        stopSpaceTimer()
-        verificationTask?.cancel()
-        verificationTask = nil
-        activationTask?.cancel()
-        activationTask = nil
+        stopTimers()
         if let activationObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(activationObserver)
             self.activationObserver = nil
@@ -145,6 +147,10 @@ final class MenuBarSpaceMonitor {
         if let spaceObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver)
             self.spaceObserver = nil
+        }
+        if let screenObserver {
+            NotificationCenter.default.removeObserver(screenObserver)
+            self.screenObserver = nil
         }
         for observer in powerObservers {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
@@ -158,41 +164,72 @@ final class MenuBarSpaceMonitor {
         guard isStarted else { return }
 
         if isEnabled {
-            lastSpace = nil
             tick(reason: "setting enabled")
-            startSpaceTimer()
+            startTimers()
         } else {
-            stopTimer()
-            stopSpaceTimer()
+            stopTimers()
             publish(false)
         }
     }
 
-    /// There is no fixed poll. The menu bar only changes when the app in front
-    /// changes or a desktop changes, and both of those have their own trigger, so
-    /// a timer here would exist purely to race them: a ten second tick landing in
-    /// the middle of a switch is exactly what used to judge a half-switched bar.
-    /// The cost is that a status item that appears or disappears with no switch
-    /// at all is noticed at the next switch instead of within ten seconds.
-    private func stopTimer() {
+    private func stopTimers() {
+        stopSpaceTimer()
         timer?.invalidate()
         timer = nil
+        activationTask?.cancel()
+        activationTask = nil
+        verificationTask?.cancel()
+        verificationTask = nil
+    }
+
+    private func startTimers() {
+        guard timer == nil, !isAsleep else { return }
+        // Status items and AX permission can change without an app/Space switch.
+        // Skip a periodic check when a switch is settling or already being read.
+        let timer = Timer(timeInterval: 10, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick(reason: "periodic") }
+        }
+        timer.tolerance = 2
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+        if AXIsProcessTrusted() { startSpaceTimer() }
+    }
+
+    private func screensChanged() {
+        guard isStarted, enabled, !isAsleep else { return }
+        // Discard both the cached display keys and the old comparison baseline.
+        // A reconfiguration itself needs verification even if all IDs match.
+        stopSpaceTimer()
+        if AXIsProcessTrusted() { startSpaceTimer() }
+        scheduleVerify(reason: "screens", delay: Self.switchSettleDelay)
     }
 
     private func startSpaceTimer() {
-        guard spaceTimer == nil, !isAsleep else { return }
-        let timer = Timer(timeInterval: Self.spacePollInterval, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.pollActiveSpace()
+        guard spaceTimer == nil, isStarted, enabled, !isAsleep,
+            let reader = DisplaySpaceReader.makeSystemReader?()
+        else { return }
+        let generation = spaceGeneration
+        spaceTimer = reader.startPolling(on: spaceQueue) { [weak self] update in
+            // Cancellation cannot recall an update already queued on the main thread.
+            guard let self, self.spaceGeneration == generation else { return }
+            switch update {
+            case .unavailable:
+                Diagnostics.record("space", "fingerprint unavailable")
+                self.stopSpaceTimer()
+            case .baseline(let spaces):
+                Diagnostics.record("space", "fingerprint baseline " + String(describing: spaces))
+            case .changed(let previous, let current):
+                Diagnostics.record("space", "fingerprint \(previous) -> \(current)")
+                self.scheduleVerify(reason: "space-fingerprint", delay: Self.switchSettleDelay)
+            case .unchanged:
+                break
             }
         }
-        timer.tolerance = 0.15
-        RunLoop.main.add(timer, forMode: .common)
-        spaceTimer = timer
     }
 
     private func stopSpaceTimer() {
-        spaceTimer?.invalidate()
+        spaceGeneration &+= 1
+        spaceTimer?.cancel()
         spaceTimer = nil
     }
 
@@ -237,16 +274,14 @@ final class MenuBarSpaceMonitor {
     private func suspendForSleep() {
         guard isStarted, !isAsleep else { return }
         isAsleep = true
-        stopTimer()
-        stopSpaceTimer()
+        stopTimers()
     }
 
     private func resumeFromSleep() {
         guard isStarted, isAsleep else { return }
         isAsleep = false
         guard enabled else { return }
-        lastSpace = nil
-        startSpaceTimer()
+        startTimers()
         verify(reason: "wake")
     }
 
@@ -260,11 +295,11 @@ final class MenuBarSpaceMonitor {
 
     // MARK: - Sampling
 
-    /// One read of both menu bar halves, published as soon as it lands.
+    /// Sample both halves. Verification decides whether to publish the result.
     ///
     /// Returns nil when the read could not run: disabled, untrusted, or a
     /// previous read is still in flight.
-    private func read(reason: String, applyVerdict: Bool = true) async -> Bool? {
+    private func read(reason: String) async -> Bool? {
         #if DEBUG
         if DebugSupport.wantsTickLog {
             print("TICK crowded-check t=\(String(format: "%.2f", ProcessInfo.processInfo.systemUptime))")
@@ -272,8 +307,12 @@ final class MenuBarSpaceMonitor {
         #endif
 
         let trusted = AXIsProcessTrusted()
+        // The low-frequency check also recovers from a transient failure
+        // while the display server is reconfiguring.
+        if trusted, spaceTimer == nil { startSpaceTimer() }
         if trusted != lastTrusted {
             lastTrusted = trusted
+            if !trusted { stopSpaceTimer() }
             onAccessibilityChanged?(trusted)
             Diagnostics.record("crowd", "accessibility=" + String(trusted))
         }
@@ -342,10 +381,7 @@ final class MenuBarSpaceMonitor {
 
         Diagnostics.record("crowd", "read reason=" + reason + " " + sample.detail)
 
-        guard enabled else { return nil }
-        if applyVerdict {
-            publish(sample.crowded)
-        }
+        guard enabled, isStarted, !isAsleep, !Task.isCancelled else { return nil }
         return sample.crowded
     }
 
@@ -360,42 +396,37 @@ final class MenuBarSpaceMonitor {
         scheduleVerify(reason: reason, delay: 0)
     }
 
-    /// Holds the island's state still until the switch is over, then judges once.
-    ///
-    /// Every trigger goes through here — an app activation, a desktop change, the
-    /// two space polls — and the quiet period is measured from the *last* signal:
-    /// a switch that fires three triggers waits once, instead of being judged
-    /// three times at three different moments. Nothing is read or published during
-    /// the wait, so the island simply keeps the state it had before the switch,
-    /// which is what it should do while the user is still moving.
+    /// The notification, activation and Space poll often describe one switch.
+    /// Extend one pending wait until the last signal has had time to settle.
     private func scheduleVerify(reason: String, delay: TimeInterval) {
         guard isStarted, enabled, !isAsleep else { return }
         let deadline = CACurrentMediaTime() + delay
-        // A pending wait is only replaced by a later one: a desktop change during
-        // an app switch must not shorten the app switch's own settle time.
-        if activationTask != nil, deadline <= pendingVerifyDeadline { return }
+        if activationTask != nil {
+            pendingVerifyDeadline = max(pendingVerifyDeadline, deadline)
+            return
+        }
 
-        activationTask?.cancel()
-        // The judgement in flight is measuring an app the user has already left,
-        // so it is aborted rather than finished: its answer is about the past.
-        // Nothing is queued either — the wait below starts over, and whatever app
-        // the user ends up on is judged once, after the switching has stopped.
         if verificationTask != nil {
             Diagnostics.record("crowd", "verify aborted reason=" + reason)
             verificationTask?.cancel()
             verificationTask = nil
         }
-        pendingVerifyDeadline = deadline
         guard delay > 0 else {
-            activationTask = nil
             verify(reason: reason)
             return
         }
+        pendingVerifyDeadline = deadline
         activationTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-            guard !Task.isCancelled, let self, self.isStarted, self.enabled, !self.isAsleep else {
-                return
+            while let deadline = self?.pendingVerifyDeadline {
+                let remaining = deadline - CACurrentMediaTime()
+                if remaining <= 0 { break }
+                do {
+                    try await Task.sleep(for: .seconds(remaining))
+                } catch {
+                    return
+                }
             }
+            guard !Task.isCancelled, let self, self.isStarted, self.enabled, !self.isAsleep else { return }
             self.activationTask = nil
             self.verify(reason: reason)
         }
@@ -403,14 +434,6 @@ final class MenuBarSpaceMonitor {
 
     /// Re-reads until two verdicts in a row agree, so a read taken mid-transition
     /// cannot decide the outcome on its own.
-    ///
-    /// A verification in flight is never cancelled by a new trigger: it is asked
-    /// to run once more when it finishes. Triggers arrive every second or so while
-    /// the user is switching, and a verification needs three quarters of a second
-    /// to agree with itself, so cancelling on every trigger starved it completely
-    /// — the island then kept the state it had before, on an app whose verdict
-    /// never landed. Staleness is handled where it belongs instead: a verdict is
-    /// thrown away if the app in front is no longer the app it measured.
     private func verify(reason: String) {
         guard verificationTask == nil else {
             Diagnostics.record("crowd", "verify skipped reason=" + reason + " one in flight")
@@ -419,12 +442,8 @@ final class MenuBarSpaceMonitor {
         Diagnostics.record("crowd", "verify start reason=" + reason)
         verificationTask = Task { @MainActor [weak self] in
             await self?.runVerification(reason: reason)
-            self?.finishVerification()
+            if !Task.isCancelled { self?.verificationTask = nil }
         }
-    }
-
-    private func finishVerification() {
-        verificationTask = nil
     }
 
     private func runVerification(reason: String) async {
@@ -441,8 +460,12 @@ final class MenuBarSpaceMonitor {
             // Steps do not publish: a single read taken while the menu bar is
             // still rearranging used to retract the island and the next step
             // used to open it again. Only the agreed verdict reaches the island.
-            guard let verdict = await read(reason: step, applyVerdict: false) else { continue }
+            guard let verdict = await read(reason: step) else {
+                if lastTrusted == false { return }
+                continue
+            }
             guard !Task.isCancelled else { return }
+            if reason == "periodic", verdict == lastCrowded { return }
             if verdict == previous {
                 Diagnostics.record(
                     "crowd",
@@ -481,69 +504,6 @@ final class MenuBarSpaceMonitor {
         lastCrowded = crowded
         Diagnostics.record("crowd", "publish crowded=" + String(crowded))
         onCrowdingChanged?(crowded)
-    }
-
-    // MARK: - Spaces
-
-    /// The window server's current space per display, as one comparable string.
-    ///
-    /// No public API exposes the active space, and
-    /// `NSWorkspace.activeSpaceDidChangeNotification` is not posted for every
-    /// desktop switch, so the fingerprint comes straight from SkyLight. If a
-    /// future system moves the symbol the monitor falls back to the notification
-    /// alone and degrades to the ten second poll.
-    private static let spaceFingerprint: (() -> String?)? = {
-        guard
-            let handle = dlopen(
-                "/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight",
-                RTLD_LAZY
-            ),
-            let connectionSymbol = dlsym(handle, "CGSMainConnectionID"),
-            let spacesSymbol = dlsym(handle, "CGSCopyManagedDisplaySpaces")
-        else { return nil }
-
-        let mainConnection = unsafeBitCast(
-            connectionSymbol,
-            to: (@convention(c) () -> UInt32).self
-        )
-        let managedSpaces = unsafeBitCast(
-            spacesSymbol,
-            to: (@convention(c) (UInt32) -> CFArray?).self
-        )
-
-        return {
-            guard let displays = managedSpaces(mainConnection()) as? [[String: Any]] else {
-                return nil
-            }
-            let current = displays.compactMap { display -> String? in
-                guard let space = display["Current Space"] as? [String: Any],
-                    let identifier = space["ManagedSpaceID"]
-                else { return nil }
-                return String(describing: identifier)
-            }
-            return current.isEmpty ? nil : current.joined(separator: ",")
-        }
-    }()
-
-    private func pollActiveSpace() {
-        guard let fingerprint = Self.spaceFingerprint?() else {
-            Diagnostics.record("space", "fingerprint unavailable")
-            stopSpaceTimer()
-            return
-        }
-        guard let previous = lastSpace else {
-            lastSpace = fingerprint
-            Diagnostics.record("space", "fingerprint baseline " + fingerprint)
-            return
-        }
-        guard previous != fingerprint else { return }
-
-        lastSpace = fingerprint
-        Diagnostics.record("space", "fingerprint " + previous + " -> " + fingerprint)
-        scheduleVerify(
-            reason: "space-fingerprint " + previous + "->" + fingerprint,
-            delay: Self.switchSettleDelay
-        )
     }
 
     private func statusItemProcessIDs() -> [pid_t] {

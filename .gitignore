@@ -13,3 +13,7 @@ xcuserdata/
 # Local scratch
 *.log
 dist/
+
+# Swift Package Manager test output
+.build/
+.swiftpm/

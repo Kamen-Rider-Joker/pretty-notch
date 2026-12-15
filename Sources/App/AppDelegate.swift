@@ -113,7 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .combineLatest(model.$enabledAgentKinds)
             .dropFirst()
             .sink { [weak self] isEnabled, kinds in
-                self?.agentMonitor.setEnabled(isEnabled && !kinds.isEmpty)
+                self?.agentMonitor.monitor(isEnabled ? kinds : [])
             }
             .store(in: &cancellables)
 
@@ -148,9 +148,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBarSpaceMonitor.start()
         #if DEBUG
         let wantsAgentFixture = DebugSupport.wantsAgentDemo || DebugSupport.wantsAgentDemoMulti
-        agentMonitor.setEnabled(model.shouldMonitorAgents && !wantsAgentFixture)
+        agentMonitor.monitor(model.showAgentActivity && !wantsAgentFixture ? model.enabledAgentKinds : [])
         #else
-        agentMonitor.setEnabled(model.shouldMonitorAgents)
+        agentMonitor.monitor(model.showAgentActivity ? model.enabledAgentKinds : [])
         #endif
 
         // The crowding check reads the menu bar through Accessibility, and macOS
@@ -339,8 +339,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBarSpaceMonitor?.stop()
         lyricsService?.cancel()
         nowPlayingService?.stop()
-        agentMonitor?.setEnabled(false)
+        agentMonitor?.monitor([])
         notchController?.stop()
+        Diagnostics.setEnabled(false)
         cancellables.removeAll()
     }
 

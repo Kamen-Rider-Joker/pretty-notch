@@ -15,20 +15,53 @@ import Foundation
 /// - **Claude Code** logs an external user message at the start and a
 ///   `system` / `turn_duration` record at the end of every turn.
 ///
-/// Nothing here reads message text: only record types, timestamps and the
-/// working directory used for the tab label.
+/// Only record metadata and the working directory are used for the badge.
+/// The transcript is parsed locally and no message content is published.
+@MainActor
 final class AgentActivityMonitor {
     var onTasksChanged: (([AgentActivity]) -> Void)?
     var onTaskStarted: ((AgentActivity) -> Void)?
 
+    private let watcher: AgentFileWatcher
+    private var selection: Set<AgentKind> = []
+    private var generation = 0
+
+    init(home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+        watcher = AgentFileWatcher(home: home)
+    }
+
+    func monitor(_ kinds: Set<AgentKind>) {
+        let selected = kinds.intersection(AgentKind.monitored)
+        guard selection != selected else { return }
+        selection = selected
+        generation += 1
+        let version = generation
+        watcher.configure(selected) { [weak self] tasks, started in
+            guard let self, version == self.generation else { return }
+            self.onTasksChanged?(tasks)
+            for task in started {
+                self.onTaskStarted?(task)
+            }
+        }
+    }
+
+    deinit {
+        watcher.configure([]) { _, _ in }
+    }
+}
+
+/// All mutable scan state, including stream teardown, belongs to this queue.
+private final class AgentFileWatcher {
     private let queue = DispatchQueue(label: "com.prettynotch.agents", qos: .utility)
+    private var report: (@MainActor ([AgentActivity], [AgentActivity]) -> Void)?
     private let fileManager = FileManager.default
     private var stream: FSEventStreamRef?
     private var watchdog: DispatchSourceTimer?
     private var pendingScan: DispatchWorkItem?
     private var pendingPaths: Set<String> = []
     private var pendingFullScan = false
-    private var enabled = false
+    private var roots: [URL] = []
+    private var watchedPaths: [String] = []
 
     /// Bytes already consumed per transcript, so a scan only parses what is new.
     private var cursors: [String: UInt64] = [:]
@@ -48,39 +81,65 @@ final class AgentActivityMonitor {
         var cwd: String?
     }
 
-    private lazy var dshCacheRoot: URL = fileManager.homeDirectoryForCurrentUser
-        .appendingPathComponent(".dsh/storages/session_projcache/sessions", isDirectory: true)
-    private lazy var codexRoot: URL = fileManager.homeDirectoryForCurrentUser
-        .appendingPathComponent(".codex/sessions", isDirectory: true)
-    private lazy var claudeRoot: URL = fileManager.homeDirectoryForCurrentUser
-        .appendingPathComponent(".claude/projects", isDirectory: true)
+    private let dshCacheRoot: URL
+    private let codexRoot: URL
+    private let claudeRoot: URL
 
-    // MARK: - Lifecycle
+    init(home: URL) {
+        dshCacheRoot = home.appendingPathComponent(".dsh/storages/session_projcache/sessions", isDirectory: true)
+        codexRoot = home.appendingPathComponent(".codex/sessions", isDirectory: true)
+        claudeRoot = home.appendingPathComponent(".claude/projects", isDirectory: true)
+    }
 
-    func setEnabled(_ isEnabled: Bool) {
-        guard isEnabled != enabled else { return }
-        enabled = isEnabled
-        if isEnabled {
-            start()
-        } else {
+    func configure(
+        _ kinds: Set<AgentKind>,
+        report: @escaping @MainActor ([AgentActivity], [AgentActivity]) -> Void
+    ) {
+        queue.async { [self] in
             stop()
+            guard !kinds.isEmpty else {
+                DispatchQueue.main.async { report([], []) }
+                return
+            }
+
+            self.report = report
+            if kinds.contains(.dsh) { roots.append(dshCacheRoot) }
+            if kinds.contains(.chatgpt) { roots.append(codexRoot) }
+            if kinds.contains(.claude) { roots.append(claudeRoot) }
+            startWatching()
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.schedule(deadline: .now() + 60, repeating: 60, leeway: .seconds(5))
+            timer.setEventHandler { [weak self] in self?.checkSources() }
+            timer.resume()
+            watchdog = timer
+            scan(reason: "initial", paths: [], full: true)
         }
     }
 
-    private func start() {
-        startWatching()
+    private var availablePaths: [String] {
+        roots.map(\.path).filter { fileManager.fileExists(atPath: $0) }
+    }
 
-        let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + 60, repeating: 60)
-        timer.setEventHandler { [weak self] in
-            self?.scheduleScan(full: true)
+    // Discover tools installed after launch and expire abandoned turns. A healthy
+    // event stream does not need a recursive walk of the history every minute.
+    private func checkSources() {
+        if watchedPaths != availablePaths {
+            stopWatching()
+            startWatching()
+            scheduleScan(full: true)
+        } else if !tasks.isEmpty {
+            scan(reason: "expiry", paths: [], full: false)
         }
-        timer.resume()
-        watchdog = timer
+    }
 
-        queue.async { [weak self] in
-            self?.scan(reason: "initial", paths: [], full: true)
+    private func stopWatching() {
+        if let stream {
+            FSEventStreamStop(stream)
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+            self.stream = nil
         }
+        watchedPaths.removeAll()
     }
 
     private func stop() {
@@ -90,28 +149,21 @@ final class AgentActivityMonitor {
         pendingFullScan = false
         watchdog?.cancel()
         watchdog = nil
-        if let stream {
-            FSEventStreamStop(stream)
-            FSEventStreamInvalidate(stream)
-            FSEventStreamRelease(stream)
-            self.stream = nil
-        }
+        stopWatching()
+        roots.removeAll()
+        report = nil
         cursors.removeAll()
         leftovers.removeAll()
         tasks.removeAll()
         lastSeen.removeAll()
         codexSessions.removeAll()
-        DispatchQueue.main.async { [weak self] in
-            self?.onTasksChanged?([])
-        }
     }
 
     // MARK: - File events
 
     private func startWatching() {
-        let paths = [dshCacheRoot, codexRoot, claudeRoot]
-            .filter { fileManager.fileExists(atPath: $0.path) }
-            .map(\.path)
+        let paths = availablePaths
+        guard !paths.isEmpty else { return }
 
         var context = FSEventStreamContext(
             version: 0,
@@ -122,13 +174,17 @@ final class AgentActivityMonitor {
         )
         // Paths stay a C array of C strings: bridging the CFArray form crashed in
         // objc_retain inside the callback, and this needs nothing from ObjC.
-        let callback: FSEventStreamCallback = { _, info, count, eventPaths, _, _ in
+        let callback: FSEventStreamCallback = { _, info, count, eventPaths, eventFlags, _ in
             guard let info else { return }
-            let monitor = Unmanaged<AgentActivityMonitor>.fromOpaque(info).takeUnretainedValue()
+            let monitor = Unmanaged<AgentFileWatcher>.fromOpaque(info).takeUnretainedValue()
             let rawPaths = eventPaths.assumingMemoryBound(to: UnsafePointer<CChar>?.self)
             var batch: [String] = []
             batch.reserveCapacity(count)
             for index in 0..<count {
+                if eventFlags[index] & FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs) != 0 {
+                    monitor.scheduleScan(full: true)
+                    return
+                }
                 guard let path = rawPaths[index] else { continue }
                 batch.append(String(cString: path))
             }
@@ -151,7 +207,12 @@ final class AgentActivityMonitor {
         else { return }
 
         FSEventStreamSetDispatchQueue(stream, queue)
-        FSEventStreamStart(stream)
+        guard FSEventStreamStart(stream) else {
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+            return
+        }
+        watchedPaths = paths
         self.stream = stream
     }
 
@@ -160,6 +221,7 @@ final class AgentActivityMonitor {
     /// per write measured about 1.7% CPU while a transcript streamed; naming the
     /// changed file keeps the cost of a running turn near the noise floor.
     private func scheduleScan(paths: [String] = [], full: Bool = false) {
+        guard !roots.isEmpty else { return }
         if full { pendingFullScan = true }
         pendingPaths.formUnion(paths)
         guard pendingScan == nil else { return }
@@ -180,16 +242,17 @@ final class AgentActivityMonitor {
     // MARK: - Scan
 
     private func scan(reason: String, paths: [String], full: Bool) {
-        guard enabled else { return }
+        guard let report else { return }
 
         var next = tasks
         var started: [AgentActivity] = []
 
-        let files =
-            full
-            ? recentFiles(in: dshCacheRoot, suffix: "json") + recentFiles(in: codexRoot, suffix: "jsonl")
-                + recentFiles(in: claudeRoot, suffix: "jsonl")
-            : changedFiles(for: paths)
+        var files = changedFiles(for: paths)
+        if full {
+            for root in roots {
+                files.formUnion(recentFiles(in: root, suffix: root == dshCacheRoot ? "json" : "jsonl"))
+            }
+        }
         for url in files {
             if url.path.hasPrefix(dshCacheRoot.path) {
                 scanDSH(url, full: full, snapshot: &next, started: &started)
@@ -213,17 +276,11 @@ final class AgentActivityMonitor {
             print("AGENT_SCAN reason=\(reason) changed=\(changed) started=\(started.count) active=\(next.count)")
         }
         #endif
-        guard changed else { return }
+        guard changed || reason == "initial" else { return }
 
         let list = next.values.sorted { $0.startedAt < $1.startedAt }
-        let announced = started
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.enabled else { return }
-            self.onTasksChanged?(list)
-            for task in announced {
-                self.onTaskStarted?(task)
-            }
-        }
+        let announced = started.filter { next[$0.id] == $0 && $0.startedAt > cutoff }
+        DispatchQueue.main.async { report(list, announced) }
     }
 
     // MARK: - Sources
@@ -354,13 +411,14 @@ final class AgentActivityMonitor {
             let key = AgentKind.chatgpt.rawValue + ":" + session.id
             // Any record keeps the turn alive: a long turn must not age out of the
             // expiry window just because it has not finished yet.
-            lastSeen[key] = Date()
+            let timestamp = eventDate(object) ?? eventDate(payload) ?? read.modified
+            lastSeen[key] = timestamp
 
             switch kind {
             case "task_started":
                 markRunning(
                     key: key, kind: .chatgpt, title: folderName(session.cwd),
-                    at: eventDate(payload) ?? eventDate(object) ?? Date(),
+                    at: eventDate(payload) ?? timestamp,
                     peekable: !read.isBootstrap || read.isFresh, snapshot: &snapshot, started: &started
                 )
             case "task_complete", "turn_aborted":
@@ -389,7 +447,8 @@ final class AgentActivityMonitor {
             if let id = object["sessionId"] as? String { sessionID = id }
             if let directory = object["cwd"] as? String { cwd = directory }
             let key = AgentKind.claude.rawValue + ":" + sessionID
-            lastSeen[key] = Date()
+            let timestamp = eventDate(object) ?? read.modified
+            lastSeen[key] = timestamp
 
             switch type {
             case "user":
@@ -401,7 +460,7 @@ final class AgentActivityMonitor {
                 guard isTurnPrompt else { continue }
                 markRunning(
                     key: key, kind: .claude, title: folderName(cwd),
-                    at: eventDate(object) ?? Date(),
+                    at: timestamp,
                     peekable: !read.isBootstrap || read.isFresh, snapshot: &snapshot, started: &started
                 )
             case "system":
@@ -426,7 +485,7 @@ final class AgentActivityMonitor {
         snapshot: inout [String: AgentActivity],
         started: inout [AgentActivity]
     ) {
-        lastSeen[key] = Date()
+        if kind == .dsh { lastSeen[key] = date }
         if snapshot[key] != nil { return }
 
         let activity = AgentActivity(
@@ -445,7 +504,8 @@ final class AgentActivityMonitor {
     // MARK: - Reading
 
     private struct FileRead {
-        let lines: [String]
+        let lines: [Data]
+        let modified: Date
         let isBootstrap: Bool
         /// True when the file itself was created moments ago: the first turn of a
         /// brand-new session is worth announcing, unlike a tail of history.
@@ -474,44 +534,50 @@ final class AgentActivityMonitor {
 
         // A session transcript is born when its first prompt arrives. That file is
         // new, not a slice of history, so its first turn is announced like any other.
-        let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))
-            .flatMap { $0.contentModificationDate }
-        let isFresh =
-            isBootstrap && size < 65_536
-            && modified.map { Date().timeIntervalSince($0) < 6 } == true
-        guard size > start else {
-            return FileRead(lines: [], isBootstrap: isBootstrap, isFresh: isFresh)
+        let modified = attributes[.modificationDate] as? Date ?? .distantPast
+        let isFresh = isBootstrap && size < 65_536 && Date().timeIntervalSince(modified) < 6
+        if isBootstrap {
+            leftovers[path] = nil
+            codexSessions[path] = nil
+            cursors[path] = nil
         }
-        cursors[path] = size
-
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        guard size > start, let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
-        try? handle.seek(toOffset: start)
-        let chunk = handle.readData(ofLength: Int(size - start))
+        do {
+            try handle.seek(toOffset: start)
+            guard let chunk = try handle.read(upToCount: Int(size - start)), !chunk.isEmpty else { return nil }
+            cursors[path] = start + UInt64(chunk.count)
+            var buffer = leftovers[path] ?? Data()
+            buffer.append(chunk)
 
-        var buffer = leftovers[path] ?? Data()
-        buffer.append(chunk)
-        var lines: [String] = []
-        while let newline = buffer.firstIndex(of: 0x0A) {
-            let lineData = Data(buffer[..<newline])
-            buffer = Data(buffer[buffer.index(after: newline)...])
-            if let line = String(data: lineData, encoding: .utf8) { lines.append(line) }
+            // Walk each byte once. Copying the remaining suffix after every line
+            // made a large batch of short records quadratic.
+            var lines: [Data] = []
+            var begin = buffer.startIndex
+            var skipFragment = isBootstrap && start > 0
+            for index in buffer.indices where buffer[index] == 0x0A {
+                if !skipFragment && begin < index { lines.append(buffer[begin..<index]) }
+                skipFragment = false
+                begin = buffer.index(after: index)
+            }
+            let tail = buffer[begin...]
+            leftovers[path] = tail.isEmpty || tail.count > 1_048_576 ? nil : Data(tail)
+            return FileRead(lines: lines, modified: modified, isBootstrap: isBootstrap, isFresh: isFresh)
+        } catch {
+            return nil
         }
-        leftovers[path] = buffer.count > 1_048_576 ? Data() : buffer
-
-        // The tail starts mid-line; that fragment is not a record.
-        if isBootstrap, start > 0, !lines.isEmpty { lines.removeFirst() }
-        return FileRead(lines: lines, isBootstrap: isBootstrap, isFresh: isFresh)
     }
 
     // MARK: - Discovery
 
     /// Files named by one FSEvents batch. A directory is a new session folder, so
     /// it is listed once; a plain file is parsed directly.
-    private func changedFiles(for paths: [String]) -> [URL] {
+    private func changedFiles(for paths: [String]) -> Set<URL> {
         var urls: Set<URL> = []
         for path in paths {
-            if path.hasSuffix(".json") || path.hasSuffix(".jsonl") {
+            guard let root = roots.first(where: { path == $0.path || path.hasPrefix($0.path + "/") }) else { continue }
+            let suffix = root == dshCacheRoot ? "json" : "jsonl"
+            if path.hasSuffix("." + suffix) {
                 guard fileManager.fileExists(atPath: path) else { continue }
                 urls.insert(URL(fileURLWithPath: path))
                 continue
@@ -522,10 +588,9 @@ final class AgentActivityMonitor {
                 fileManager.fileExists(atPath: path, isDirectory: &isDirectory),
                 isDirectory.boolValue
             else { continue }
-            urls.formUnion(recentFiles(in: URL(fileURLWithPath: path), suffix: "jsonl", hours: 1))
-            urls.formUnion(recentFiles(in: URL(fileURLWithPath: path), suffix: "json", hours: 1))
+            urls.formUnion(recentFiles(in: URL(fileURLWithPath: path), suffix: suffix, hours: 1))
         }
-        return Array(urls.prefix(40))
+        return urls
     }
 
     private func recentFiles(in root: URL, suffix: String, hours: Double = 12) -> [URL] {
@@ -555,12 +620,16 @@ final class AgentActivityMonitor {
 
     // MARK: - Parsing helpers
 
-    private func jsonObject(_ line: String) -> [String: Any]? {
-        guard !line.isEmpty, let data = line.data(using: .utf8) else { return nil }
+    private func jsonObject(_ data: Data) -> [String: Any]? {
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 
     private static let isoFormatter = ISO8601DateFormatter()
+    private static let fractionalFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
 
     private func eventDate(_ object: [String: Any]) -> Date? {
         for key in ["ts", "time", "started_at", "timestamp"] {
@@ -573,7 +642,9 @@ final class AgentActivityMonitor {
                 let seconds = value > 100_000_000_000 ? value / 1000 : value
                 return Date(timeIntervalSince1970: seconds)
             }
-            if let text = object[key] as? String, let date = Self.isoFormatter.date(from: text) {
+            if let text = object[key] as? String,
+                let date = Self.fractionalFormatter.date(from: text) ?? Self.isoFormatter.date(from: text)
+            {
                 return date
             }
         }

@@ -26,7 +26,7 @@ struct NowPlayingTrack: Identifiable {
     func elapsed(at date: Date = Date()) -> TimeInterval {
         var value = elapsedAtReference
         if isPlaying {
-            value += max(0, date.timeIntervalSince(referenceDate))
+            value += max(0, date.timeIntervalSince(referenceDate)) * playbackRate
         }
         if duration > 0 {
             value = min(value, duration)

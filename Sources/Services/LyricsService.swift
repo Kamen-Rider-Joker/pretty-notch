@@ -55,8 +55,7 @@ final class LyricsService {
     private var task: Task<Void, Never>?
     private var currentTrackID: String?
 
-    init() {
-        let configuration = URLSessionConfiguration.ephemeral
+    init(configuration: URLSessionConfiguration = .ephemeral) {
         configuration.timeoutIntervalForRequest = 5
         configuration.timeoutIntervalForResource = 8
         configuration.httpAdditionalHeaders = [
@@ -67,32 +66,40 @@ final class LyricsService {
         cache.countLimit = 48
     }
 
+    // Now Playing also covers browser tabs and local documents. Their titles must
+    // never become search terms, even when the user has enabled online lyrics.
+    private static let musicSources: Set<String> = [
+        "com.apple.music", "com.spotify.client", "com.tencent.qqmusicmac",
+        "com.netease.163music", "com.tidal.desktop",
+    ]
+
     func load(for track: NowPlayingTrack) {
         task?.cancel()
         currentTrackID = track.id
 
-        let title = track.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else {
-            finish(trackID: track.id, lyrics: nil)
-            return
-        }
-
-        if let cached = cache.object(forKey: track.id as NSString) {
-            finish(trackID: track.id, lyrics: cached.lyrics)
-            return
-        }
-
-        let artist = track.artist.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        let query = [title, artist].filter { !$0.isEmpty }.joined(separator: " ")
-
-        task = Task { [weak self] in
-            guard let self else { return }
-            guard let lyrics = await self.search(query: query, track: track) else {
+        // @Published sends the new track before committing it. Even a cache hit
+        // must be delivered after the subscriber has returned.
+        task = Task { @MainActor [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            let title = track.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let source = track.sourceBundleID?.lowercased(),
+                Self.musicSources.contains(source), !title.isEmpty
+            else {
                 self.finish(trackID: track.id, lyrics: nil)
                 return
             }
-            self.cache.setObject(Box(lyrics), forKey: track.id as NSString)
+            if let cached = self.cache.object(forKey: track.id as NSString) {
+                self.finish(trackID: track.id, lyrics: cached.lyrics)
+                return
+            }
+
+            let artist = track.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+            let query = artist.isEmpty || artist == "未知艺术家" ? title : title + " " + artist
+            let lyrics = await self.search(query: query, track: track)
+            guard !Task.isCancelled else { return }
+            if let lyrics {
+                self.cache.setObject(Box(lyrics), forKey: track.id as NSString)
+            }
             self.finish(trackID: track.id, lyrics: lyrics)
         }
     }
@@ -107,10 +114,11 @@ final class LyricsService {
 
     private func search(query: String, track: NowPlayingTrack) async -> SyncedLyrics? {
         if track.sourceBundleID?.lowercased().contains("qqmusic") == true,
-            let lyrics = await searchQQ(track: track)
+            let lyrics = await searchQQ(query: query, track: track)
         {
             return lyrics
         }
+        guard !Task.isCancelled else { return nil }
         return await searchLRCLIB(query: query, track: track)
     }
 
@@ -148,11 +156,7 @@ final class LyricsService {
         }
     }
 
-    private func searchQQ(track: NowPlayingTrack) async -> SyncedLyrics? {
-        let title = track.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let artist = track.artist.trimmingCharacters(in: .whitespacesAndNewlines)
-        let query = [title, artist].filter { !$0.isEmpty }.joined(separator: " ")
-
+    private func searchQQ(query: String, track: NowPlayingTrack) async -> SyncedLyrics? {
         guard
             var components = URLComponents(
                 string: "https://c.y.qq.com/soso/fcgi-bin/client_search_cp"
