@@ -323,15 +323,17 @@ final class AgentBeatNSView: NSView {
         fade.startPoint = CGPoint(x: 0, y: 0.5)
         fade.endPoint = CGPoint(x: 1, y: 0.5)
         fade.colors = [
-            NSColor.white.withAlphaComponent(0.32).cgColor,
+            NSColor.white.withAlphaComponent(0).cgColor,
             NSColor.white.withAlphaComponent(1.0).cgColor,
         ]
-        fade.locations = [0, 0.75]
+        fade.locations = [0.02, 0.78]
         clip.mask = fade
 
-        wash.startPoint = CGPoint(x: 0.5, y: 0)
-        wash.endPoint = CGPoint(x: 0.5, y: 1)
-        wash.locations = [0, 0.55, 1]
+        // Brightest at the baseline and gone by the bottom edge, so the wash
+        // hugs the trace instead of reading as a tinted box behind it.
+        wash.startPoint = CGPoint(x: 0.5, y: 1)
+        wash.endPoint = CGPoint(x: 0.5, y: 0)
+        wash.locations = [0, 0.5, 1]
         washMask.fillColor = NSColor.black.cgColor
         washMask.strokeColor = NSColor.black.cgColor
         washMask.lineWidth = Self.stroke
@@ -359,7 +361,7 @@ final class AgentBeatNSView: NSView {
             configuredColor = color
             trace.strokeColor = color.withAlphaComponent(0.95).cgColor
             wash.colors = [
-                color.withAlphaComponent(0.34).cgColor,
+                color.withAlphaComponent(0.36).cgColor,
                 color.withAlphaComponent(0.10).cgColor,
                 color.withAlphaComponent(0).cgColor,
             ]
