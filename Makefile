@@ -2,7 +2,7 @@
 
 PROJECT := PrettyNotch.xcodeproj
 SCHEME := PrettyNotch
-VERSION := 1.7.7
+VERSION := 1.0.0
 DEBUG_BUILD := build
 RELEASE_BUILD := build-release
 # Staging tree for the dmg; kept next to the app so `make clean` removes it.
